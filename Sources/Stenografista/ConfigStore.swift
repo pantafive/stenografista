@@ -1,0 +1,134 @@
+import Foundation
+
+public enum ConfigStore {
+    private static let defaults = UserDefaults.standard
+
+    private enum Key {
+        static let outputDirectory = "outputDirectory"
+        static let sttModel = "sttModel"
+        static let sttLanguage = "sttLanguage"
+        static let summaryPrompt = "summaryPrompt"
+        static let summaryCustomPrompt = "summaryCustomPrompt"
+        static let summaryModel = "summaryModel"
+        static let summaryLanguage = "summaryLanguage"
+        static let autoCleanAudioDays = "autoCleanAudioDays"
+        static let keepWAVFiles = "keepWAVFiles"
+        static let saveSummaryDebug = "saveSummaryDebug"
+        static let gracePeriodSeconds = "gracePeriodSeconds"
+        static let consentTimeoutSeconds = "consentTimeoutSeconds"
+        static let debounceSeconds = "debounceSeconds"
+        static let hostName = "hostName"
+        static let mcpServerEnabled = "mcpServerEnabled"
+        static let preventSleepWhileProcessing = "preventSleepWhileProcessing"
+    }
+
+    public static func save(_ config: Config) {
+        let d = defaults
+        d.set(config.outputDirectory, forKey: Key.outputDirectory)
+        d.set(config.sttModel.rawValue, forKey: Key.sttModel)
+        d.set(config.sttLanguage, forKey: Key.sttLanguage)
+        d.set(config.summaryPrompt.rawValue, forKey: Key.summaryPrompt)
+        d.set(config.summaryCustomPrompt, forKey: Key.summaryCustomPrompt)
+        d.set(config.summaryModel, forKey: Key.summaryModel)
+        d.set(config.summaryLanguage, forKey: Key.summaryLanguage)
+        d.set(config.autoCleanAudioDays, forKey: Key.autoCleanAudioDays)
+        d.set(config.keepWAVFiles, forKey: Key.keepWAVFiles)
+        d.set(config.saveSummaryDebug, forKey: Key.saveSummaryDebug)
+        d.set(config.hostName, forKey: Key.hostName)
+        d.set(config.mcpServerEnabled, forKey: Key.mcpServerEnabled)
+        d.set(config.preventSleepWhileProcessing, forKey: Key.preventSleepWhileProcessing)
+    }
+
+    public static func loadSaved() -> Config {
+        let d = defaults
+        var config = Config()
+        if let dir = d.string(forKey: Key.outputDirectory) {
+            config.outputDirectory = dir
+        }
+        let sttRaw = d.string(forKey: Key.sttModel) ?? d.string(forKey: "sttEngine")
+        if let raw = sttRaw, let model = STTModel(rawValue: raw) {
+            config.sttModel = model
+        }
+        if d.object(forKey: Key.sttLanguage) != nil {
+            config.sttLanguage = d.string(forKey: Key.sttLanguage)
+        }
+        if let prompt = d.string(forKey: Key.summaryPrompt),
+           let summaryPrompt = SummaryPrompt(rawValue: prompt) {
+            config.summaryPrompt = summaryPrompt
+        }
+        if d.object(forKey: Key.summaryCustomPrompt) != nil {
+            config.summaryCustomPrompt = d.string(forKey: Key.summaryCustomPrompt)
+        }
+        if let model = d.string(forKey: Key.summaryModel) {
+            if Config.summaryModelChoices.contains(where: { $0.id == model }) {
+                config.summaryModel = model
+            } else {
+                Log.info("Migrating retired summaryModel '\(model)' → \(Config.defaultSummaryModel)", tag: "Config")
+                config.summaryModel = Config.defaultSummaryModel
+                d.set(Config.defaultSummaryModel, forKey: Key.summaryModel)
+            }
+        }
+        if d.object(forKey: Key.summaryLanguage) != nil {
+            config.summaryLanguage = d.string(forKey: Key.summaryLanguage)
+        }
+        if d.object(forKey: Key.autoCleanAudioDays) != nil {
+            let raw = d.integer(forKey: Key.autoCleanAudioDays)
+            config.autoCleanAudioDays = raw < -1 ? 0 : min(raw, 3650)
+        }
+        if d.object(forKey: Key.keepWAVFiles) != nil {
+            config.keepWAVFiles = d.bool(forKey: Key.keepWAVFiles)
+        }
+        if d.object(forKey: Key.saveSummaryDebug) != nil {
+            config.saveSummaryDebug = d.bool(forKey: Key.saveSummaryDebug)
+        }
+        if d.object(forKey: Key.gracePeriodSeconds) != nil {
+            config.gracePeriodSeconds = d.double(forKey: Key.gracePeriodSeconds)
+        }
+        if d.object(forKey: Key.consentTimeoutSeconds) != nil {
+            config.consentTimeoutSeconds = d.double(forKey: Key.consentTimeoutSeconds)
+        }
+        if d.object(forKey: Key.debounceSeconds) != nil {
+            config.debounceSeconds = d.double(forKey: Key.debounceSeconds)
+        }
+        if d.object(forKey: Key.hostName) != nil {
+            config.hostName = d.string(forKey: Key.hostName)
+        }
+        config.mcpServerEnabled = d.bool(forKey: Key.mcpServerEnabled)
+        config.preventSleepWhileProcessing = d.object(forKey: Key.preventSleepWhileProcessing) as? Bool
+            ?? config.preventSleepWhileProcessing
+
+        config.gracePeriodSeconds = max(0, min(120, config.gracePeriodSeconds))
+        config.consentTimeoutSeconds = max(1, min(300, config.consentTimeoutSeconds))
+        config.debounceSeconds = max(0, min(10, config.debounceSeconds))
+
+        return config
+    }
+
+    // MARK: - System audio tone test
+
+    private static let systemAudioTestKey = "systemAudioTest"
+
+    public static func loadSystemAudioTest(from store: UserDefaults = .standard) -> SystemAudioTestRecord? {
+        guard let dict = store.dictionary(forKey: systemAudioTestKey),
+              let verdict = (dict["verdict"] as? String).flatMap(SystemAudioVerdict.init(rawValue:)),
+              let testedAt = dict["testedAt"] as? Double else { return nil }
+        return SystemAudioTestRecord(verdict: verdict, testedAt: Date(timeIntervalSince1970: testedAt))
+    }
+
+    private static let systemAudioAutoTestKey = "systemAudioTest.autoTestAttempted"
+
+    public static func systemAudioAutoTestAttempted(in store: UserDefaults = .standard) -> Bool {
+        store.bool(forKey: systemAudioAutoTestKey)
+    }
+
+    public static func markSystemAudioAutoTestAttempted(in store: UserDefaults = .standard) {
+        store.set(true, forKey: systemAudioAutoTestKey)
+    }
+
+    public static func saveSystemAudioTest(_ record: SystemAudioTestRecord, to store: UserDefaults = .standard) {
+        store.set(
+            ["verdict": record.verdict.rawValue, "testedAt": record.testedAt.timeIntervalSince1970],
+            forKey: systemAudioTestKey
+        )
+    }
+}

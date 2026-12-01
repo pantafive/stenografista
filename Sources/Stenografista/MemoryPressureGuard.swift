@@ -1,0 +1,121 @@
+import Darwin
+import os
+
+public enum MemoryPressureGuard {
+    private static let logger = Logger(subsystem: "dev.pantafive.stenografista", category: "MemoryPressureGuard")
+
+    public static let minimumBytes: UInt64 = 1_500_000_000
+
+    public static let transcriptionMinimumBytes: UInt64 = 2_000_000_000
+
+    public static let summarizationMinimumBytes: UInt64 = 1_500_000_000
+
+    public static func summarizationMinimumBytes(forModel modelID: String) -> UInt64 {
+        guard let billions = paramBillions(in: modelID), billions > 4 else {
+            return summarizationMinimumBytes
+        }
+        let extraBytes = (billions - 4) * 0.72 * 1_073_741_824
+        return summarizationMinimumBytes + UInt64(extraBytes)
+    }
+
+    static func paramBillions(in modelID: String) -> Double? {
+        let chars = Array(modelID)
+        var i = 0
+        while i < chars.count {
+            guard chars[i].isNumber else { i += 1; continue }
+            var j = i
+            while j < chars.count, chars[j].isNumber || chars[j] == "." { j += 1 }
+            if j < chars.count, chars[j] == "B" { return Double(String(chars[i..<j])) }
+            i = j
+        }
+        return nil
+    }
+
+    public enum PressureLevel: Int32 {
+        case normal = 1
+        case warn = 2
+        case critical = 4
+    }
+
+    public static func availableMemoryMB() -> UInt64? {
+        let bytes = availableMemoryBytes()
+        guard bytes < UInt64.max else { return nil }
+        return bytes / 1_048_576
+    }
+
+    public static func pressureLevel() -> PressureLevel? {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        let result = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+        guard result == 0 else { return nil }
+        return PressureLevel(rawValue: level)
+    }
+
+    public static func isSufficient(for label: String, minimumBytes: UInt64? = nil, quiet: Bool = false) -> Bool {
+        if let level = pressureLevel(), level != .normal {
+            if !quiet { logger.warning("VM pressure level \(level.rawValue) (not normal) — skipping \(label)") }
+            return false
+        }
+
+        let threshold = minimumBytes ?? self.minimumBytes
+        let available = availableMemoryBytes()
+        guard available < UInt64.max else {
+            return true
+        }
+        if available < threshold {
+            if !quiet {
+                let availableMB = available / 1_048_576
+                let thresholdMB = threshold / 1_048_576
+                logger.warning("Low memory: \(availableMB) MB available, threshold \(thresholdMB) MB — skipping \(label)")
+            }
+            return false
+        }
+        return true
+    }
+
+    private static func availableMemoryBytes() -> UInt64 {
+        var vmStats = vm_statistics64_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride
+        )
+        let result = withUnsafeMutablePointer(to: &vmStats) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return UInt64.max }
+        return reclaimableAdjustedBytes(freePages: UInt64(vmStats.free_count),
+                                        purgeablePages: UInt64(vmStats.purgeable_count),
+                                        inactivePages: UInt64(vmStats.inactive_count),
+                                        pageSize: UInt64(vm_kernel_page_size))
+    }
+
+    static func reclaimableAdjustedBytes(freePages: UInt64, purgeablePages: UInt64,
+                                         inactivePages: UInt64, pageSize: UInt64) -> UInt64 {
+        (freePages + purgeablePages + inactivePages / 2) * pageSize
+    }
+
+    public static func memoryBreakdown() -> String {
+        var vmStats = vm_statistics64_data_t()
+        var count = mach_msg_type_number_t(
+            MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride
+        )
+        let result = withUnsafeMutablePointer(to: &vmStats) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return "memory stats unavailable" }
+        let pageSize = UInt64(vm_kernel_page_size)
+        let mb: (UInt32) -> UInt64 = { UInt64($0) * pageSize / 1_048_576 }
+        let free = mb(vmStats.free_count)
+        let purgeable = mb(vmStats.purgeable_count)
+        let inactive = mb(vmStats.inactive_count)
+        var memsize: UInt64 = 0
+        var memsizeLen = MemoryLayout<UInt64>.size
+        sysctlbyname("hw.memsize", &memsize, &memsizeLen, nil, 0)
+        let total = memsize / 1_048_576
+        return "avail=\(free + purgeable)MB (free=\(free) purgeable=\(purgeable)) " +
+               "inactive=\(inactive)MB total=\(total)MB"
+    }
+}

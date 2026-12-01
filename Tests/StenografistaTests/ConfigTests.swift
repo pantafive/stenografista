@@ -1,0 +1,149 @@
+import Foundation
+@testable import Stenografista
+import Testing
+
+private func clearConfigDefaults() {
+    let d = UserDefaults.standard
+    for key in [
+        "outputDirectory", "transcriptionEnabled",
+        "sttModel", "sttEngine", "sttLanguage",
+        "summaryPrompt", "summaryCustomPrompt", "summaryModel", "summaryLanguage",
+        "summaryQuality", "preventSleepWhileProcessing"
+    ] {
+        d.removeObject(forKey: key)
+    }
+}
+
+// MARK: - STTModel Tests
+
+@Test func sttModelDefaultIsWhisperSmall() {
+    let config = Config()
+    #expect(config.sttModel == .whisperSmall)
+}
+
+@Test func sttModelRawValues() {
+    #expect(STTModel(rawValue: "whisper-small") == .whisperSmall)
+    #expect(STTModel(rawValue: "whisper-large-turbo") == .whisperLargeTurbo)
+    #expect(STTModel(rawValue: "whisper-large-v3") == .whisperLargeV3)
+    #expect(STTModel(rawValue: "parakeet") == .parakeet)
+    #expect(STTModel(rawValue: "gigaam-v3") == .gigaamV3)
+    #expect(STTModel(rawValue: "invalid") == nil)
+}
+
+@Test func sttModelDisplayNames() {
+    #expect(STTModel.whisperSmall.displayName.contains("Small"))
+    #expect(STTModel.whisperLargeTurbo.displayName.contains("Large"))
+    #expect(STTModel.whisperLargeV3.displayName.contains("Large"))
+    #expect(STTModel.parakeet.displayName.contains("Parakeet"))
+}
+
+@Test func sttModelWhisperModelNames() {
+    #expect(STTModel.whisperSmall.whisperModelName == "openai_whisper-small")
+    #expect(STTModel.whisperLargeTurbo.whisperModelName == "openai_whisper-large-v3_turbo")
+    #expect(STTModel.whisperLargeV3.whisperModelName == "openai_whisper-large-v3")
+    #expect(STTModel.parakeet.whisperModelName == nil)
+}
+
+@Test func sttModelEngineProperty() {
+    #expect(STTModel.whisperSmall.engine == "WhisperKit")
+    #expect(STTModel.whisperLargeTurbo.engine == "WhisperKit")
+    #expect(STTModel.whisperLargeV3.engine == "WhisperKit")
+    #expect(STTModel.parakeet.engine == "Parakeet")
+}
+
+// MARK: - Persistence Tests (serialized — shared UserDefaults)
+
+@Suite(.serialized)
+struct ConfigPersistenceTests {
+    init() { clearConfigDefaults() }
+
+    @Test func saveAndLoadRoundTrip() {
+        defer { clearConfigDefaults() }
+
+        var config = Config()
+        config.outputDirectory = "/tmp/saved-test"
+        config.transcriptionEnabled = true
+        config.sttModel = .whisperLargeTurbo
+        config.sttLanguage = "de"
+        config.preventSleepWhileProcessing = false
+        ConfigStore.save(config)
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.outputDirectory == "/tmp/saved-test")
+        #expect(loaded.transcriptionEnabled == true)
+        #expect(loaded.sttModel == .whisperLargeTurbo)
+        #expect(loaded.sttLanguage == "de")
+        #expect(loaded.preventSleepWhileProcessing == false)
+    }
+
+    @Test func loadSavedReturnsDefaultsWhenEmpty() {
+        defer { clearConfigDefaults() }
+
+        let loaded = ConfigStore.loadSaved()
+        let defaults = Config()
+        #expect(loaded.outputDirectory == defaults.outputDirectory)
+        #expect(loaded.transcriptionEnabled == defaults.transcriptionEnabled)
+        #expect(loaded.sttModel == defaults.sttModel)
+        #expect(loaded.sttLanguage == defaults.sttLanguage)
+        #expect(loaded.preventSleepWhileProcessing == true)
+    }
+
+    @Test func configDefaultsHaveTranscriptionAndSummaryEnabled() {
+        let config = Config()
+        #expect(config.transcriptionEnabled == true)
+        #expect(config.summaryEnabled == true)
+    }
+
+    @Test func loadSavedMigratesOldSttEngineKey() {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("whisper-large-turbo", forKey: "sttEngine")
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.sttModel == .whisperLargeTurbo)
+    }
+
+    @Test func loadSavedMigratesRetiredQwen25Model() {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("mlx-community/Qwen2.5-3B-Instruct-4bit", forKey: "summaryModel")
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.summaryModel == Config.defaultSummaryModel)
+        #expect(UserDefaults.standard.string(forKey: "summaryModel") == Config.defaultSummaryModel)
+    }
+
+    @Test func loadSavedMigratesUnknownSummaryModel() {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("mlx-community/SomeOther-Model-4bit", forKey: "summaryModel")
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.summaryModel == Config.defaultSummaryModel)
+    }
+
+    @Test func loadSavedKeepsOfferedSummaryModel() {
+        defer { clearConfigDefaults() }
+
+        let model = "mlx-community/Qwen3-8B-4bit-AWQ"
+        UserDefaults.standard.set(model, forKey: "summaryModel")
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.summaryModel == model)
+        #expect(UserDefaults.standard.string(forKey: "summaryModel") == model)
+    }
+
+    @Test func saveNilLanguage() {
+        defer { clearConfigDefaults() }
+
+        var config = Config()
+        config.sttLanguage = "ru"
+        ConfigStore.save(config)
+
+        config.sttLanguage = nil
+        ConfigStore.save(config)
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.sttLanguage == nil)
+    }
+}

@@ -1,0 +1,309 @@
+import Foundation
+
+public final class App: MicMonitorDelegate, @unchecked Sendable {
+    public enum State: Equatable {
+        case idle
+        case pendingConsent
+        case recording
+        case stopping
+    }
+
+    // MARK: - Properties (internal — shared across extension files; must be accessed on `queue`)
+
+    var _config: Config
+    var _cachedConfig: Config
+    var micMonitor: MicMonitoring
+    var audioCapture: AudioCapture?
+    var micRecorder: MicRecording?
+    var session: (AudioCaptureDelegate & SessionLifecycle)?
+    var gracePeriodWorkItem: DispatchWorkItem?
+    let queue: DispatchQueue
+    let factory: RecordingSessionFactory
+    var currentMicPath: String?
+    var currentSystemPath: String?
+
+    var pendingTriggeringApp: TriggeringApp?
+    var pipeline: PostRecordingPipelining?
+    var audioCaptureDisabled = false
+    var suppressRecording = false
+    public var autoUpdater: AutoUpdater?
+    var mcpServer: MCPServer?
+    var cleanupTimer: DispatchSourceTimer?
+    var consentTimeoutWorkItem: DispatchWorkItem?
+    var confirmationTimeoutWorkItem: DispatchWorkItem?
+    var _consentTimeout: TimeInterval { _config.consentTimeoutSeconds }
+    var _recordingConfirmed = false
+
+    public let errorReporter: ErrorReporting
+    public let blacklist = AppBlacklist()
+
+    var _state: State = .idle
+    var _isMonitoring = false
+    var _isMicActive = false
+    var _lastDecision: AutoRecordDecision?
+    var _systemAudioTestRunning = false
+    let importer = MediaImportCoordinator()
+    let mediaImportJobs = MediaImportJobs()
+    let processingSleepPrevention = ProcessingSleepPrevention()
+
+    var externalAppsUsingMic: () -> [TriggeringApp] = { AudioProcessQuery.appsUsingMicInput() }
+
+    // MARK: - Thread-safe public getters
+
+    public var config: Config { _cachedConfig }
+    public var state: State { queue.sync { _state } }
+    public var isMonitoring: Bool { queue.sync { _isMonitoring } }
+    public var recordingConfirmed: Bool { queue.sync { _recordingConfirmed } }
+    public var consentTimeout: TimeInterval { _cachedConfig.consentTimeoutSeconds }
+    public var lastDecision: AutoRecordDecision? { queue.sync { _lastDecision } }
+
+    public var isTranscribing: Bool { pipeline?.cachedStatus.isTranscribing ?? false }
+    public var isSummarizing: Bool { pipeline?.cachedStatus.isSummarizing ?? false }
+    public var isMerging: Bool { pipeline?.cachedStatus.isMerging ?? false }
+    public var transcriptionModelsReady: Bool { pipeline?.cachedStatus.transcriptionModelsReady ?? false }
+    public var progressStatus: PipelineProgress? { pipeline?.cachedStatus.progressStatus }
+
+    public var onStateChange: ((AppState) -> Void)?
+
+    public var onError: ((String, String) -> Void)?
+
+    // MARK: - Initializers
+
+    public convenience init(config: Config) {
+        let errorReporter = ErrorReporter()
+        let monitor = MicMonitor(config: config)
+        let appQueue = DispatchQueue(label: "com.pantafive.stenografista.app")
+        let pipeline: PostRecordingPipelining?
+        if config.transcriptionEnabled || config.summaryEnabled {
+            pipeline = PostRecordingPipeline.make(config: config, errorReporter: errorReporter)
+        } else {
+            pipeline = nil
+        }
+        self.init(
+            config: config,
+            micMonitor: monitor,
+            factory: DefaultRecordingFactory(),
+            pipeline: pipeline,
+            errorReporter: errorReporter,
+            queue: appQueue
+        )
+    }
+
+    public init(
+        config: Config,
+        micMonitor: MicMonitoring,
+        factory: RecordingSessionFactory,
+        pipeline: PostRecordingPipelining? = nil,
+        errorReporter: ErrorReporting? = nil,
+        queue: DispatchQueue? = nil
+    ) {
+        self._config = config
+        self._cachedConfig = config
+        self.micMonitor = micMonitor
+        self.factory = factory
+        self.queue = queue ?? DispatchQueue(label: "com.pantafive.stenografista.app")
+        self.errorReporter = errorReporter ?? ErrorReporter()
+        self.pipeline = pipeline
+        self.micMonitor.delegate = self
+
+        wirePipelineCallbacks(self.pipeline)
+
+        let reporter = self.errorReporter
+        let q = self.queue
+        reporter.onChange = { [weak self] in
+            guard let self else { return }
+            q.async {
+                self.notifyStateChange()
+            }
+        }
+    }
+
+    // MARK: - State Snapshot
+
+    /// Must be called on the internal `queue`.
+    func buildStateSnapshot() -> AppState {
+        let pipelineStatus = pipeline?.cachedStatus
+        return AppState(
+            state: _state,
+            isMonitoring: _isMonitoring,
+            isMicActive: _isMicActive,
+            isTranscribing: pipelineStatus?.isTranscribing ?? false,
+            isSummarizing: pipelineStatus?.isSummarizing ?? false,
+            isMerging: pipelineStatus?.isMerging ?? false,
+            progressStatus: pipelineStatus?.progressStatus,
+            recordingConfirmed: _recordingConfirmed,
+            transcriptionModelsReady: pipelineStatus?.transcriptionModelsReady ?? false,
+            fileQueueCurrent: pipelineStatus?.fileQueueCurrent ?? 0,
+            fileQueueTotal: pipelineStatus?.fileQueueTotal ?? 0,
+            errors: errorReporter.activeErrors,
+            errorCount: errorReporter.errorCount,
+            config: _config,
+            retryCountdownText: pipelineStatus?.retryCountdownText,
+            memoryDeferredCount: pipelineStatus?.memoryDeferredCount ?? 0,
+            lastDecision: _lastDecision
+        )
+    }
+
+    public static let pipelineDidCompleteWorkNotification = Notification.Name("StenografistaPipelineDidCompleteWork")
+
+    public static let pipelineDidChangeStatusNotification = Notification.Name("StenografistaPipelineDidChangeStatus")
+
+    func notifyStateChange() {  // must be called on `queue`
+        let snapshot = buildStateSnapshot()
+        processingSleepPrevention.update(
+            enabled: _isMonitoring && _config.preventSleepWhileProcessing,
+            hasPendingWork: pipeline?.cachedStatus.hasPendingWork ?? false
+        )
+        // Update crash handler with current app state (signal-safe static buffer)
+        let pipelineStatus = snapshot.isTranscribing ? ", transcribing"
+            : snapshot.isSummarizing ? ", summarizing"
+            : snapshot.isMerging ? ", merging" : ""
+        CrashReporter.updateAppState("state=\(snapshot.state)\(pipelineStatus)")
+        onStateChange?(snapshot)
+    }
+
+    // MARK: - Consent / Confirmation
+
+    public func approveRecording(triggeringApp: TriggeringApp? = nil) {
+        queue.async { [weak self] in
+            guard let self, self._state == .pendingConsent else { return }
+            self.log("User approved recording")
+            self.handle(.userApproved(triggeringApp))
+        }
+    }
+
+    public func cancelPendingConsent() {
+        queue.async { [weak self] in
+            guard let self, self._state == .pendingConsent else { return }
+            self.log("User declined recording consent")
+            self.noteDecision(AutoRecordDecision.consentDeclined)
+            self.handle(.userDeclined)
+        }
+    }
+
+    public func skipExcludedApp(_ triggeringApp: TriggeringApp) {
+        queue.async { [weak self] in
+            guard let self, self._state == .pendingConsent else { return }
+            self.log("Excluded app on the mic (\(triggeringApp.name)), not recording")
+            self.noteDecision(AutoRecordDecision.excludedApp(triggeringApp.name))
+            self.handle(.userDeclined)
+        }
+    }
+
+    func noteDecision(_ text: String) {
+        _lastDecision = AutoRecordDecision(text: text)
+        log("Auto-record decision: \(text)")
+    }
+
+    public func confirmRecording() {
+        queue.async { [weak self] in
+            guard let self, self._state == .recording || self._state == .stopping else { return }
+            self.log("Recording confirmed by user")
+            self.handle(.confirmRecording)
+        }
+    }
+
+    // MARK: - State Machine Shell
+
+    /// Drive the state machine from an event. Must be called on the internal `queue`.
+    func handle(_ event: StateMachine.Event) {
+        let ctx = StateMachine.Context(
+            isMonitoring: _isMonitoring,
+            suppressRecording: suppressRecording,
+            recordingConfirmed: _recordingConfirmed,
+            consentTimeoutSeconds: _consentTimeout,
+            gracePeriodSeconds: _config.gracePeriodSeconds
+        )
+        let (newState, actions) = StateMachine.transition(from: _state, on: event, context: ctx)
+        _state = newState
+        for action in actions { execute(action) }
+    }
+
+    // swiftlint:disable cyclomatic_complexity - exhaustive action dispatch; each case maps one action to one side effect
+    func execute(_ action: StateMachine.Action) {
+        switch action {
+        case .setMicActive(let active):
+            _isMicActive = active
+        case .notifyStateChange:
+            notifyStateChange()
+        case .startConsentTimer(let timeout):
+            scheduleConsentTimeout(timeout)
+        case .cancelConsentTimer:
+            consentTimeoutWorkItem?.cancel()
+            consentTimeoutWorkItem = nil
+        case .startGracePeriod(let seconds):
+            scheduleGracePeriod(seconds)
+        case .cancelGracePeriod:
+            gracePeriodWorkItem?.cancel()
+            gracePeriodWorkItem = nil
+        case .cancelConfirmationTimer:
+            confirmationTimeoutWorkItem?.cancel()
+            confirmationTimeoutWorkItem = nil
+        case .startRecording(let app):
+            pendingTriggeringApp = app
+            startRecording()
+        case .startManualRecording:
+            pendingTriggeringApp = nil
+            startRecording(autoStop: !externalAppsUsingMic().isEmpty)
+        case .stopRecording:
+            stopRecordingAsync()
+        case .discardRecording:
+            discardRecordingInternal()
+        case .markConfirmed:
+            _recordingConfirmed = true
+        case .suppress:
+            suppressRecording = true
+        case .clearSuppression:
+            suppressRecording = false
+        case .setTriggeringApp(let app):
+            pendingTriggeringApp = app
+        case .clearTriggeringApp:
+            pendingTriggeringApp = nil
+        case .disableCapture:
+            audioCaptureDisabled = true
+            micRecorder?.stop()
+            micRecorder = nil
+            session?.stop(completion: nil)
+            session = nil
+            audioCapture = nil
+            micMonitor.stopDeactivationPolling()
+        }
+    }
+    // swiftlint:enable cyclomatic_complexity
+
+    // MARK: - Timer Helpers
+
+    /// Schedule the consent timeout. Must be called on `queue`.
+    func scheduleConsentTimeout(_ timeout: TimeInterval) {
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.queue.async {
+                guard self._state == .pendingConsent else { return }
+                self.log("Consent timeout expired, staying idle")
+                self.noteDecision(AutoRecordDecision.consentTimedOut(after: self._consentTimeout))
+                self.handle(.consentTimeout)
+            }
+        }
+        consentTimeoutWorkItem = item
+        queue.asyncAfter(deadline: .now() + timeout, execute: item)
+    }
+
+    /// Schedule the grace period timer. Must be called on `queue`.
+    func scheduleGracePeriod(_ seconds: TimeInterval) {
+        log("Mic deactivated, starting grace period (\(seconds)s)")
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.queue.async {
+                guard self._state == .stopping else { return }
+                self.log("Grace period expired, stopping recording")
+                self.handle(.gracePeriodExpired)
+            }
+        }
+        gracePeriodWorkItem = item
+        queue.asyncAfter(deadline: .now() + seconds, execute: item)
+    }
+
+    // MARK: - Logging
+
+    func log(_ message: String) { Log.info(message, tag: "App") }
+}

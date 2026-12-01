@@ -1,0 +1,7 @@
+# The default rules, plus one file whose long hex strings are public content hashes, not secrets.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Hugging Face commits and file etags (sha256, git blob ids) of pinned models"
+paths = ['''^Sources/Stenografista/HubModelStore\.swift$''']

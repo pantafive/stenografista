@@ -1,0 +1,183 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version for a dry run that signs and notarizes but publishes nothing
+        required: true
+        default: 0.0.1
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 90
+    environment: release
+    env:
+      DL: https://dl.stenografista.com
+      RELEASES: https://github.com/${{ github.repository }}/releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate tag
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must be X.Y.Z" >&2; exit 1; }
+            printf 'VERSION=%s\nPUBLISH=false\nBUILD=true\n' "$INPUT_VERSION" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          VERSION=${GITHUB_REF_NAME#v}
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Tag $GITHUB_REF_NAME is not vX.Y.Z" >&2; exit 1; }
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "Tag $GITHUB_REF_NAME does not point to a commit on main" >&2; exit 1; }
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "$GITHUB_REF_NAME is already published; only the Homebrew cask is updated"
+            BUILD=false
+          else
+            LIVE=$(curl -fsSL "$DL/appcast.xml" | sed -n 's/.*<sparkle:version>\(.*\)<\/sparkle:version>.*/\1/p' | sort -V | tail -1)
+            [ -n "$LIVE" ] || { echo "Cannot read the published version" >&2; exit 1; }
+            if [ "$LIVE" = "$VERSION" ] || [ "$(printf '%s\n%s\n' "$LIVE" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; then
+              echo "v$VERSION is not above the published v$LIVE" >&2
+              exit 1
+            fi
+            BUILD=true
+          fi
+          printf 'VERSION=%s\nPUBLISH=true\nBUILD=%s\n' "$VERSION" "$BUILD" >> "$GITHUB_ENV"
+
+      - name: Toolchain
+        if: env.BUILD == 'true'
+        run: |
+          xcodebuild -version
+          xcodebuild -downloadComponent MetalToolchain
+
+      - name: Signing keychain
+        if: env.BUILD == 'true'
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_CERTIFICATE_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/cert.p12"' EXIT
+          KEYCHAIN=$RUNNER_TEMP/release.keychain-db
+          KEYCHAIN_PASSWORD=$(uuidgen)
+          echo "$CERTIFICATE_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security find-identity -v -p codesigning "$KEYCHAIN" | grep -q "Developer ID Application" \
+            || { echo "Developer ID identity missing after import" >&2; exit 1; }
+          xcrun notarytool store-credentials Stenografista-Notarize --keychain "$KEYCHAIN" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD"
+          echo "KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Build, sign and notarize
+        if: env.BUILD == 'true'
+        run: |
+          APP_VERSION=$VERSION make release
+          xcrun stapler validate Stenografista.app
+          xcrun stapler validate Stenografista.dmg
+          spctl --assess --type open --context context:primary-signature -v Stenografista.dmg
+
+      - name: Appcast
+        if: env.BUILD == 'true'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          SPARKLE_BIN=.build/artifacts/sparkle/Sparkle/bin
+          trap 'rm -f "$RUNNER_TEMP/sparkle.key"' EXIT
+          (umask 077; printf '%s' "$SPARKLE_PRIVATE_KEY" > "$RUNNER_TEMP/sparkle.key")
+          "$SPARKLE_BIN/generate_keys" -f "$RUNNER_TEMP/sparkle.key"
+          EXPECTED=$(/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" Resources/Info.plist)
+          [ "$("$SPARKLE_BIN/generate_keys" -p)" = "$EXPECTED" ] \
+            || { echo "SPARKLE_PRIVATE_KEY does not match SUPublicEDKey" >&2; exit 1; }
+          rm -rf .build/appcast
+          mkdir -p .build/appcast
+          cp Stenografista.dmg .build/appcast/
+          "$SPARKLE_BIN/generate_appcast" --ed-key-file "$RUNNER_TEMP/sparkle.key" \
+            --download-url-prefix "$RELEASES/download/v$VERSION/" .build/appcast
+          grep -q "<sparkle:version>$VERSION</sparkle:version>" .build/appcast/appcast.xml
+          grep -q "$RELEASES/download/v$VERSION/Stenografista.dmg" .build/appcast/appcast.xml
+
+      - name: GitHub release
+        if: env.BUILD == 'true' && env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=v$VERSION
+          gh release view "$TAG" > /dev/null 2>&1 \
+            || gh release create "$TAG" --verify-tag --draft --title "Stenografista $TAG" --generate-notes
+          gh release upload "$TAG" Stenografista.dmg .build/appcast/appcast.xml --clobber
+          gh release edit "$TAG" --draft=false --latest
+          for _ in 1 2 3 4 5 6; do
+            curl -fsSL "$RELEASES/latest/download/appcast.xml" \
+              | grep -q "<sparkle:version>$VERSION</sparkle:version>" && exit 0
+            sleep 10
+          done
+          echo "The latest appcast does not list v$VERSION" >&2
+          exit 1
+
+      - name: Checkout homebrew-tap
+        if: env.PUBLISH == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: pantafive/homebrew-tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Bump Homebrew cask
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [ "$BUILD" = true ] || gh release download "v$VERSION" -p Stenografista.dmg --clobber
+          SHA256=$(shasum -a 256 Stenografista.dmg | awk '{print $1}')
+          cd tap
+          export SHA256
+          export URL="$RELEASES/download/v#{version}/Stenografista.dmg"
+          export VERIFIED="github.com/$GITHUB_REPOSITORY/"
+          perl -0pi -e '
+            s/^  version .*$/  version "$ENV{VERSION}"/m;
+            s/^  sha256 .*$/  sha256 "$ENV{SHA256}"/m;
+            s/^  url .*\n(?:      verified: .*\n)?/  url "$ENV{URL}",\n      verified: "$ENV{VERIFIED}"\n/m;
+          ' Casks/stenografista.rb
+          if git diff --quiet; then
+            echo "Cask already at $VERSION"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -am "stenografista $VERSION"
+          git push
+
+      - name: Remove keychain
+        if: always()
+        run: security delete-keychain "$KEYCHAIN" 2>/dev/null || true

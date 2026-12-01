@@ -1,0 +1,15 @@
+.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+.DS_Store
+*.app/
+*.dmg
+.env
+*.p12
+*.key
+*.cer
+*.mobileprovision
+*.app.zip
+.claude/

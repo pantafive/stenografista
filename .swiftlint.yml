@@ -1,0 +1,74 @@
+opt_in_rules:
+  - unhandled_throwing_task
+  - discarded_notification_center_observer
+  - identical_operands
+  - async_without_await
+  - incompatible_concurrency_annotation
+  - fatal_error_message
+  - empty_count
+  - closure_body_length
+  - unneeded_throws_rethrows
+  - implicitly_unwrapped_optional
+  - unused_parameter
+  - force_unwrapping
+  - sorted_imports
+  - prefer_condition_list
+  - superfluous_else
+  - shorthand_optional_binding
+  - modifier_order
+  - convenience_type
+  - direct_return
+  - prefer_self_in_static_references
+  - first_where
+  - last_where
+  - flatmap_over_map_reduce
+  - contains_over_first_not_nil
+  - contains_over_filter_is_empty
+  - reduce_into
+  - sorted_first_last
+  - weak_delegate
+  - discouraged_optional_boolean
+  - overridden_super_call
+  - no_empty_block
+  - legacy_objc_type
+  - local_doc_comment
+  - yoda_condition
+
+excluded:
+  - .build
+  - Stenografista.app
+
+disabled_rules:
+  - identifier_name
+  - type_body_length
+  - file_length
+  - function_body_length
+  - inclusive_language
+
+nesting:
+  type_level:
+    warning: 3
+    error: 5
+  function_level:
+    warning: 5
+    error: 8
+
+cyclomatic_complexity:
+  warning: 15
+  error: 25
+
+large_tuple:
+  warning: 4
+  error: 6
+
+closure_body_length:
+  warning: 30
+  error: 50
+
+line_length:
+  warning: 150
+  error: 200
+
+function_parameter_count:
+  warning: 6
+  error: 9

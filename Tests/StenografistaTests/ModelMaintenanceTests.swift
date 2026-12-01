@@ -1,0 +1,94 @@
+import Foundation
+@testable import Stenografista
+import Testing
+
+@Suite("ModelMaintenance")
+struct ModelMaintenanceTests {
+    private func task(model: String) -> PendingResummarize {
+        PendingResummarize(
+            mergedPath: "/tmp/\(model)_merged.m4a",
+            srtPath: "/tmp/\(model)_transcript.srt",
+            settings: RecordingMetadata.SummarySettings(
+                model: model, language: "ru", customPrompt: "focus on decisions"))
+    }
+
+    // MARK: - Queue migration
+
+    @Test func migratesRetiredTaskOntoTarget() {
+        let queue = [task(model: "mlx-community/Qwen3.5-4B-MLX-4bit")]
+        let (out, migrated) = ModelMaintenance.migrate(queue: queue, to: Config.defaultSummaryModel)
+
+        #expect(migrated == 1)
+        #expect(out[0].settings.model == Config.defaultSummaryModel)
+        #expect(out[0].settings.language == "ru")
+        #expect(out[0].settings.customPrompt == "focus on decisions")
+        #expect(out[0].mergedPath == queue[0].mergedPath)
+        #expect(out[0].srtPath == queue[0].srtPath)
+    }
+
+    @Test func leavesOfferedModelUntouched() {
+        let queue = [task(model: "mlx-community/Qwen3-8B-4bit-AWQ")]
+        let (out, migrated) = ModelMaintenance.migrate(queue: queue, to: Config.defaultSummaryModel)
+
+        #expect(migrated == 0)
+        #expect(out[0].settings.model == "mlx-community/Qwen3-8B-4bit-AWQ")
+    }
+
+    @Test func migratesOnlyRetiredInMixedQueue() {
+        let queue = [
+            task(model: "mlx-community/Qwen3-4B-Instruct-2507-4bit"),
+            task(model: "mlx-community/Qwen2.5-3B-Instruct-4bit"),
+            task(model: "mlx-community/Qwen3-14B-4bit")
+        ]
+        let (out, migrated) = ModelMaintenance.migrate(queue: queue, to: "mlx-community/Qwen3-8B-4bit-AWQ")
+
+        #expect(migrated == 1)
+        #expect(out[0].settings.model == "mlx-community/Qwen3-4B-Instruct-2507-4bit")
+        #expect(out[1].settings.model == "mlx-community/Qwen3-8B-4bit-AWQ")
+        #expect(out[2].settings.model == "mlx-community/Qwen3-14B-4bit")
+    }
+
+    @Test func emptyQueueIsNoOp() {
+        let (out, migrated) = ModelMaintenance.migrate(queue: [], to: Config.defaultSummaryModel)
+        #expect(migrated == 0)
+        #expect(out.isEmpty)
+    }
+
+    // MARK: - Orphan selection (pure)
+
+    @Test func orphanedIDsKeepsCurrentChoices() {
+        let present = ["Qwen3-4B-Instruct-2507-4bit", "Qwen3.5-4B-MLX-4bit", "Qwen2.5-3B-Instruct-4bit"]
+        let keep = ModelMaintenance.currentModelIDs
+        let orphans = ModelMaintenance.orphanedIDs(presentRepos: present, keep: keep)
+
+        #expect(orphans.contains("mlx-community/Qwen3.5-4B-MLX-4bit"))
+        #expect(orphans.contains("mlx-community/Qwen2.5-3B-Instruct-4bit"))
+        #expect(!orphans.contains("mlx-community/Qwen3-4B-Instruct-2507-4bit"))
+    }
+
+    // MARK: - Disk reclaim
+
+    @Test func deletesOnlyRetiredModelDirs() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("mm-test-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+
+        let current = root.appendingPathComponent("Qwen3-4B-Instruct-2507-4bit")
+        let retired = root.appendingPathComponent("Qwen3.5-4B-MLX-4bit")
+        for d in [current, retired] {
+            try fm.createDirectory(at: d, withIntermediateDirectories: true)
+            try "weights".write(to: d.appendingPathComponent("model.safetensors"), atomically: true, encoding: .utf8)
+        }
+
+        let deleted = ModelMaintenance.deleteOrphanedSummaryModels(in: root)
+
+        #expect(deleted == ["mlx-community/Qwen3.5-4B-MLX-4bit"])
+        #expect(fm.fileExists(atPath: current.path))
+        #expect(!fm.fileExists(atPath: retired.path))
+    }
+
+    @Test func missingCacheDirIsNoOp() {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID().uuidString)")
+        #expect(ModelMaintenance.deleteOrphanedSummaryModels(in: missing).isEmpty)
+    }
+}

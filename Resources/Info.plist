@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Stenografista</string>
+	<key>CFBundleExecutable</key>
+	<string>stenografista</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.pantafive.stenografista</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Stenografista</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.2</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Stenografista needs audio capture access to record system audio output during calls.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Stenografista needs microphone access to detect when calls are active and to record microphone audio.</string>
+	<key>SUFeedURL</key>
+	<string>https://dl.stenografista.com/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>43pDxArajgalleP6zQFsVIBMaL7OggGYJuIgiQPMvtk=</string>
+</dict>
+</plist>

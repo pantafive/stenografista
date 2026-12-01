@@ -1,0 +1,203 @@
+import Foundation
+
+public enum RecordingMetadataStore {
+    private static let lock = NSLock()
+
+    public static func load(from path: String) -> RecordingMetadata? {
+        guard let data = FileManager.default.contents(atPath: path),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        return RecordingMetadata.parse(yaml: text)
+    }
+
+    static func loadOrCreate(at path: String) -> RecordingMetadata {
+        if let existing = load(from: path) { return existing }
+        let suffix = "_meta.yaml"
+        let prefix = path.hasSuffix(suffix) ? String(path.dropLast(suffix.count)) : path
+        let merged = URL(fileURLWithPath: prefix + "_merged.m4a")
+        let mic = URL(fileURLWithPath: prefix + "_mic.wav")
+        let system = URL(fileURLWithPath: prefix + "_system.wav")
+        if let date = MediaRecordingDate.captureDate(mic: mic, system: system) {
+            var meta = RecordingMetadata(createdAt: date)
+            meta.dateSource = .file
+            return meta
+        }
+        if FileManager.default.fileExists(atPath: merged.path), let (date, source) = MediaRecordingDate.archivedDate(for: merged) {
+            var meta = RecordingMetadata(createdAt: date)
+            meta.dateSource = source
+            return meta
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
+        let date = formatter.date(from: URL(fileURLWithPath: prefix).lastPathComponent)
+        return RecordingMetadata(createdAt: date ?? Date(timeIntervalSince1970: 0))
+    }
+
+    public static func save(_ metadata: RecordingMetadata, to path: String) throws {
+        let yaml = metadata.toYAML()
+        try yaml.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    static func saveSourceDate(_ date: Date, source: RecordingMetadata.DateSource, at path: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = load(from: path) ?? RecordingMetadata(createdAt: date)
+        if meta.dateSource == .media, source == .file { return }
+        if meta.dateSource == source, abs(meta.createdAt.timeIntervalSince(date)) < 1 { return }
+        meta.createdAt = date
+        meta.dateSource = source
+        try save(meta, to: path)
+    }
+
+    static func refreshImportSource(title: String?, sourcePath: String, at path: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var meta = load(from: path), meta.isImported else { return }
+        let previous = meta.importInfo
+        let previousTitle = meta.title
+        meta.applyImportSource(title: title, path: sourcePath)
+        if previous != meta.importInfo || previousTitle != meta.title { try save(meta, to: path) }
+    }
+
+    @discardableResult
+    public static func saveUserTitle(_ title: String?, to path: String) -> RecordingMetadata {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        meta.title = title ?? meta.importInfo?.originalTitle
+        meta.titleEditedByUser = title != nil
+        try? save(meta, to: path)
+        return meta
+    }
+
+    public static func resetTitle(at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        meta.title = meta.importInfo?.originalTitle
+        meta.titleEditedByUser = false
+        try? save(meta, to: path)
+    }
+
+    public static func setPipelineCancelled(_ cancelled: Bool, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        meta.pipelineCancelled = cancelled
+        try? save(meta, to: path)
+    }
+
+    @discardableResult
+    public static func mutateSpeakers(
+        at path: String,
+        _ transform: (inout [String: RecordingMetadata.SpeakerMeta]) -> Void
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var meta = load(from: path) else { return false }
+        var speakers = meta.speakers ?? [:]
+        transform(&speakers)
+        meta.speakers = speakers
+        do {
+            try save(meta, to: path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public static func appendMicRestart(_ restart: MicRestart, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var meta = load(from: path) else { return }
+        meta.micRestarts = (meta.micRestarts ?? []) + [restart]
+        try? save(meta, to: path)
+    }
+
+    public static func setMicEchoSegmentsDropped(_ count: Int?, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var meta = load(from: path), meta.micEchoSegmentsDropped != count else { return }
+        meta.micEchoSegmentsDropped = count
+        try? save(meta, to: path)
+    }
+
+    public static func setDiarization(_ summary: DiarizationSummary?, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        let slots = summary?.slotsUsed
+        let saturated = slots != nil && summary?.saturated == true
+        let windows = summary?.windowCount
+        guard var meta = load(from: path),
+              meta.diarizerSlotsUsed != slots || meta.diarizerSaturated != saturated
+                || meta.diarizerWindowCount != windows else { return }
+        meta.diarizerSlotsUsed = slots
+        meta.diarizerSaturated = saturated
+        meta.diarizerWindowCount = windows
+        try? save(meta, to: path)
+    }
+
+    public static func clearSpeakers(at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        meta.speakers = nil
+        try? save(meta, to: path)
+    }
+
+    public static func setSTTSettings(_ settings: RecordingMetadata.STTSettings, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        meta.stt = settings
+        try? save(meta, to: path)
+    }
+
+    public static func setSummarySettings(_ settings: RecordingMetadata.SummarySettings, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        meta.summary = settings
+        try? save(meta, to: path)
+    }
+
+    public static func clearPipelineTitleIfNotUserEdited(at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        guard !meta.titleEditedByUser, meta.importInfo?.originalTitle == nil else { return }
+        meta.title = nil
+        try? save(meta, to: path)
+    }
+
+    @discardableResult
+    public static func regenerateTitle(at path: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        guard let generated = meta.importInfo?.originalTitle ?? meta.generatedTitle else { return nil }
+        meta.title = generated
+        meta.titleEditedByUser = false
+        try? save(meta, to: path)
+        return generated
+    }
+
+    public static func saveSummaryLanguage(_ language: String, to path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        meta.summaryLanguage = language
+        try? save(meta, to: path)
+    }
+
+    @discardableResult
+    public static func savePipelineTitle(_ title: String, to path: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        var meta = loadOrCreate(at: path)
+        guard !meta.titleEditedByUser, meta.importInfo?.originalTitle == nil else { return false }
+        meta.title = title
+        meta.generatedTitle = title
+        try? save(meta, to: path)
+        return true
+    }
+}
