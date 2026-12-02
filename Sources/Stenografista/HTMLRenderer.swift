@@ -85,7 +85,7 @@ public enum HTMLRenderer {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
         :root {
-            --accent: #ff6b35;
+            --accent: #c2185b;
             --green: #30d158;
             --bg: #ffffff;
             --text: #1d1d1f;
@@ -97,6 +97,7 @@ public enum HTMLRenderer {
         }
         @media (prefers-color-scheme: dark) {
             :root {
+                --accent: #ff7aa8;
                 --bg: #1d1d1f;
                 --text: #f5f5f7;
                 --text-secondary: #a1a1a6;
@@ -218,12 +219,12 @@ public enum HTMLRenderer {
         .speaker-link:active { opacity: 0.5; }
         .segment-focus { animation: speaker-focus 2s ease-out; border-radius: 4px; }
         @keyframes speaker-focus {
-            0%, 35% { background-color: rgba(255, 107, 53, 0.16); box-shadow: inset 3px 0 var(--accent); }
+            0%, 35% { background-color: rgba(255, 79, 139, 0.16); box-shadow: inset 3px 0 var(--accent); }
             100% { background-color: transparent; box-shadow: inset 3px 0 transparent; }
         }
         @media (prefers-reduced-motion: reduce) {
             .speaker-link { transition: none; }
-            .segment-focus { animation: none; background-color: rgba(255, 107, 53, 0.12); }
+            .segment-focus { animation: none; background-color: rgba(255, 79, 139, 0.12); }
         }
         .segment { margin-bottom: 1em; }
         .segment-meta {
@@ -292,7 +293,7 @@ public enum HTMLRenderer {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
         :root {
-            --accent: #ff6b35;
+            --accent: #c2185b;
             --green: #30d158;
             --bg: #ffffff;
             --text: #1d1d1f;
@@ -304,6 +305,7 @@ public enum HTMLRenderer {
         }
         @media (prefers-color-scheme: dark) {
             :root {
+                --accent: #ff7aa8;
                 --bg: #1d1d1f;
                 --text: #f5f5f7;
                 --text-secondary: #a1a1a6;
@@ -363,12 +365,12 @@ public enum HTMLRenderer {
         .speaker-link:active { opacity: 0.5; }
         .segment-focus { animation: speaker-focus 2s ease-out; border-radius: 4px; }
         @keyframes speaker-focus {
-            0%, 35% { background-color: rgba(255, 107, 53, 0.16); box-shadow: inset 3px 0 var(--accent); }
+            0%, 35% { background-color: rgba(255, 79, 139, 0.16); box-shadow: inset 3px 0 var(--accent); }
             100% { background-color: transparent; box-shadow: inset 3px 0 transparent; }
         }
         @media (prefers-reduced-motion: reduce) {
             .speaker-link { transition: none; }
-            .segment-focus { animation: none; background-color: rgba(255, 107, 53, 0.12); }
+            .segment-focus { animation: none; background-color: rgba(255, 79, 139, 0.12); }
         }
         .meta-heading { color: var(--accent); font-size: 15px; font-weight: 600; margin-top: 1.2em; margin-bottom: 0.3em; }
         .meta-heading:first-child { margin-top: 0; }

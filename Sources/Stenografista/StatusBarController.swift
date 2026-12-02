@@ -448,7 +448,7 @@ public final class StatusBarController: NSObject {
 
     // MARK: - Status Bar Icon
 
-    private static let brandOrange = NSColor(red: 1.0, green: 0.42, blue: 0.21, alpha: 1.0)
+    private static let recordingDot = NSColor(red: 1.0, green: 0.31, blue: 0.545, alpha: 1.0)
 
     private static func loadStatusBarIcon() -> NSImage? {
         guard let url = Bundle.main.url(forResource: "statusbar-icon-idle@2x", withExtension: "png") else { return nil }
@@ -472,7 +472,7 @@ public final class StatusBarController: NSObject {
             let cy = size.height / 2
             let dotRect = NSRect(x: cx - dotRadius, y: cy - dotRadius,
                                  width: dotRadius * 2, height: dotRadius * 2)
-            brandOrange.setFill()
+            recordingDot.setFill()
             NSBezierPath(ovalIn: dotRect).fill()
             return true
         }

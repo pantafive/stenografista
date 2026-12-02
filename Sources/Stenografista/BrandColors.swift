@@ -1,8 +1,8 @@
 import AppKit
 
 enum BrandColors {
-    static let accent = NSColor(red: 1.0, green: 0.42, blue: 0.21, alpha: 1.0)
-    static let accentHover = NSColor(red: 1.0, green: 0.49, blue: 0.30, alpha: 1.0)
+    static let accent = NSColor(red: 0.839, green: 0.141, blue: 0.416, alpha: 1.0)
+    static let accentHover = NSColor(red: 0.761, green: 0.094, blue: 0.357, alpha: 1.0)
     static let green = NSColor(red: 0.19, green: 0.82, blue: 0.35, alpha: 1.0)
 
     static let speakerPalette: [String] = [
