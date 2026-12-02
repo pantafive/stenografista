@@ -18,7 +18,7 @@ SPARKLE_BIN = .build/artifacts/sparkle/Sparkle/bin
 APPCAST_DIR = .build/appcast
 APPCAST_URL_PREFIX = https://github.com/pantafive/stenografista/releases/download/$(DMG_VERSION)/
 
-.PHONY: all build test bundle sign notarize install uninstall clean dmg release update metallib inject-version restore-version diag asan appcast doctor render-shots help
+.PHONY: all build test bundle sign notarize install uninstall clean dmg release update metallib inject-version restore-version diag asan appcast doctor render-shots render-shots-app help
 
 all: help
 
@@ -263,6 +263,32 @@ asan:
 	@echo "Running with ASan enabled..."
 	$(DEBUG_BUILD_DIR)/StenografistaApp
 
-render-shots:
+RENDER_APP = .build/RenderShots.app
+
+render-shots-app:
+	swift build $(SPM_FLAGS) --product StenografistaApp
+	@rm -rf $(RENDER_APP)
+	@mkdir -p $(RENDER_APP)/Contents/MacOS
+	@cp $(DEBUG_BUILD_DIR)/StenografistaApp $(RENDER_APP)/Contents/MacOS/$(BINARY_NAME)
+	@cp -R $(DEBUG_BUILD_DIR)/Sparkle.framework $(RENDER_APP)/Contents/MacOS/
+	@cp Resources/Info.plist $(RENDER_APP)/Contents/
+	@/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $(BUNDLE_ID).render-shots" \
+		-c "Set :CFBundleName Stenografista Shots" $(RENDER_APP)/Contents/Info.plist
+	@codesign -s "$(or $(SIGN_IDENTITY),-)" --force --deep $(RENDER_APP)
+
+render-shots: render-shots-app
 	@test -n "$(DEMO_DATA)" -a -n "$(OUT)" || { echo "usage: make render-shots DEMO_DATA=dir OUT=dir"; exit 1; }
-	swift run --disable-automatic-resolution StenografistaApp --render-shots "$(abspath $(DEMO_DATA))" "$(abspath $(OUT))"
+	@mkdir -p "$(OUT)"
+	@rm -f "$(OUT)"/shot-*.png
+	@: > .build/render-shots.log
+	@( while :; do osascript -e 'tell application id "$(BUNDLE_ID).render-shots" to activate' >/dev/null 2>&1; sleep 1; done ) & poke=$$!; \
+	trap "kill $$poke" EXIT; \
+	for theme in dark light; do \
+		suffix=$$([ $$theme = light ] && echo -light); \
+		for attempt in 1 2 3; do \
+			open -W -n $(RENDER_APP) --stderr "$(abspath .build/render-shots.log)" \
+				--args --render-shots "$(abspath $(DEMO_DATA))" "$(abspath $(OUT))" $$theme; \
+			[ -f "$(OUT)/shot-mcp$$suffix.png" ] && break; \
+		done; \
+	done
+	@test -f "$(OUT)/shot-mcp.png" -a -f "$(OUT)/shot-mcp-light.png" || { cat .build/render-shots.log; exit 1; }

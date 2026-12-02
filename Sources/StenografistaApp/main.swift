@@ -5,15 +5,16 @@ import Stenografista
 
 #if DEBUG
 if CommandLine.arguments.dropFirst().first == "--render-shots" {
-    guard CommandLine.arguments.count == 4 else {
-        fputs("Usage: --render-shots <demo directory> <output directory>\n", stderr)
+    guard CommandLine.arguments.count == 5, ["dark", "light"].contains(CommandLine.arguments[4]) else {
+        fputs("Usage: --render-shots <demo directory> <output directory> dark|light\n", stderr)
         exit(2)
     }
     let application = NSApplication.shared
-    application.setActivationPolicy(.prohibited)
+    application.setActivationPolicy(.accessory)
     Task { @MainActor in
         do {
-            try await WebsiteShots.render(demo: CommandLine.arguments[2], output: CommandLine.arguments[3])
+            try await WebsiteShots.render(demo: CommandLine.arguments[2], output: CommandLine.arguments[3],
+                                         appearance: CommandLine.arguments[4] == "light" ? .aqua : .darkAqua)
             exit(0)
         } catch {
             fputs("Screenshot generation failed: \(error)\n", stderr)
