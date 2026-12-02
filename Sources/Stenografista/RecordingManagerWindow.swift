@@ -53,7 +53,6 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var titleResetButton: NSButton!
     var titleRegenerateButton: NSButton!
     var processSkipButton: NSButton!
-    var processSkipWidth: NSLayoutConstraint!
     var processButtonUnSkips = false
     var headerClickGesture: NSClickGestureRecognizer!
     var isEditingTitle = false
@@ -1012,13 +1011,8 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         header.addSubview(titleRegenerateButton)
 
         processSkipButton = NSButton(title: "", target: self, action: #selector(processSkipClicked(_:)))
-        processSkipButton.isBordered = false
-        processSkipButton.bezelStyle = .regularSquare
-        processSkipButton.wantsLayer = true
-        processSkipButton.layer?.backgroundColor = NSColor(srgbRed: 0x2A / 255, green: 0x2A / 255, blue: 0x2A / 255, alpha: 1).cgColor
-        processSkipButton.layer?.cornerRadius = 5
-        processSkipButton.layer?.borderWidth = 1
-        processSkipButton.layer?.borderColor = NSColor(white: 1, alpha: 0.1).cgColor
+        processSkipButton.bezelStyle = .push
+        processSkipButton.controlSize = .small
         processSkipButton.isHidden = true
         processSkipButton.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(processSkipButton)
@@ -1089,19 +1083,11 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             separator.heightAnchor.constraint(equalToConstant: 1)
         ])
 
-        processSkipWidth = processSkipButton.widthAnchor.constraint(equalToConstant: 64)
-        processSkipWidth.isActive = true
-
         return header
     }
 
     private func setProcessButtonTitle(_ text: String) {
-        let attr = NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: NSColor(white: 0.95, alpha: 1)
-        ])
-        processSkipButton.attributedTitle = attr
-        processSkipWidth.constant = ceil(attr.size().width) + 28
+        processSkipButton.title = text
     }
 
     private func makeBadgeLabel(_ text: String) -> NSTextField {

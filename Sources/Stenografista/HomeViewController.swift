@@ -323,16 +323,12 @@ final class HomeViewController: NSObject {
 // MARK: - Primary button
 
 final class HomePrimaryButton: NSButton {
-    private var prominent = true
-
     init() {
         super.init(frame: .zero)
-        isBordered = false
-        wantsLayer = true
-        layer?.cornerRadius = 8
+        bezelStyle = .push
+        controlSize = .large
         imagePosition = .imageLeading
         imageHugsTitle = true
-        heightAnchor.constraint(equalToConstant: 36).isActive = true
     }
 
     @available(*, unavailable)
@@ -341,28 +337,9 @@ final class HomePrimaryButton: NSButton {
     }
 
     func configure(title: String, symbol: String, prominent: Bool) {
-        self.prominent = prominent
-        let color: NSColor = prominent ? .white : .labelColor
-        attributedTitle = NSAttributedString(string: title, attributes: [
-            .font: Typography.controlStrong, .foregroundColor: color
-        ])
+        self.title = title
         image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        contentTintColor = color
-        needsDisplay = true
-    }
-
-    override var isEnabled: Bool {
-        didSet { needsDisplay = true }
-    }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override func updateLayer() {
-        let fill = prominent ? BrandColors.accent : NSColor.quaternaryLabelColor
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = fill.cgColor
-        }
-        layer?.opacity = isEnabled ? 1 : 0.5
+        bezelColor = prominent ? BrandColors.accent : nil
     }
 }
 

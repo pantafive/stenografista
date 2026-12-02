@@ -52,6 +52,7 @@ help:
 	@echo "  Versioned build:     APP_VERSION=1.2.3 make sign"
 
 SPM_FLAGS = --disable-automatic-resolution
+SPM_FLAGS += -Xlinker -platform_version -Xlinker macos -Xlinker 14.2 -Xlinker $(shell xcrun --show-sdk-version)
 
 VERSION_FILE = Sources/Stenografista/Version.swift
 
