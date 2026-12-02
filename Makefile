@@ -121,7 +121,7 @@ test:
 			cp "$(DEBUG_BUILD_DIR)/$(MLX_METALLIB)" "$$TEST_BUNDLE/"; \
 		fi; \
 	done
-	swift test --skip-build
+	swift test --skip-build --no-parallel
 
 test-all:
 	SLOW_TESTS=1 $(MAKE) test
@@ -220,6 +220,8 @@ dmg: sign
 release: notarize
 	@echo "Creating DMG installer..."
 	./Scripts/create-dmg.sh $(APP_BUNDLE) $(DMG_NAME) "$(APP_NAME)" "$(DMG_VERSION)"
+	@test -n "$(DEVID_IDENTITY)" || { echo "A Developer ID Application identity is required"; exit 1; }
+	codesign -s "$(DEVID_IDENTITY)" --timestamp $(DMG_NAME)
 	@echo "Notarizing DMG..."
 	@xcrun notarytool submit $(DMG_NAME) \
 		--keychain-profile "$(NOTARIZE_PROFILE)" \
