@@ -18,6 +18,9 @@ let package = Package(
     platforms: [
         .macOS("14.2")
     ],
+    products: [
+        .library(name: "Stenografista", targets: ["Stenografista"])
+    ],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.7", traits: []),
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift.git", from: "1.0.0"),
