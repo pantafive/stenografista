@@ -26,6 +26,8 @@
 	<string>Stenografista needs audio capture access to record system audio output during calls.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Stenografista needs microphone access to detect when calls are active and to record microphone audio.</string>
+	<key>NSAccentColorName</key>
+	<string>AccentColor</string>
 	<key>SUFeedURL</key>
 	<string>https://dl.stenografista.com/appcast.xml</string>
 	<key>SUPublicEDKey</key>

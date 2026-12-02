@@ -81,6 +81,8 @@ doctor:
 	@ok=1; \
 	xcrun metal --version >/dev/null 2>&1 && echo "  ok  Metal toolchain" \
 		|| { echo "FAIL  Metal toolchain — xcodebuild -downloadComponent MetalToolchain"; ok=0; }; \
+	xcrun --find actool >/dev/null 2>&1 && echo "  ok  Asset catalog compiler" \
+		|| { echo "FAIL  Asset catalog compiler — install Xcode and run xcode-select -s /Applications/Xcode.app"; ok=0; }; \
 	security find-identity -v -p codesigning 2>/dev/null | grep -q 7T47AFG34U && echo "  ok  Developer ID identity" \
 		|| { echo "FAIL  Developer ID identity (7T47AFG34U) missing from keychain"; ok=0; }; \
 	xcrun notarytool history --keychain-profile Stenografista-Notarize >/dev/null 2>&1 && echo "  ok  notary profile" \
@@ -146,6 +148,9 @@ bundle: build
 	@for f in Resources/statusbar-icon*.png; do \
 		[ -f "$$f" ] && rsync -c "$$f" "$(APP_BUNDLE)/Contents/Resources/$$(basename $$f)"; \
 	done
+	@xcrun actool Resources/Assets.xcassets --compile $(APP_BUNDLE)/Contents/Resources --platform macosx \
+		--minimum-deployment-target 14.2 --accent-color AccentColor \
+		--output-partial-info-plist .build/assets-info.plist --errors --warnings >/dev/null
 	@mkdir -p $(APP_BUNDLE)/Contents/Frameworks
 	@rsync -a --delete $(SPARKLE_FW)/ $(APP_BUNDLE)/Contents/Frameworks/Sparkle.framework/
 	@xcrun swift-stdlib-tool --copy --platform macosx \
@@ -273,6 +278,10 @@ render-shots-app:
 	@cp $(DEBUG_BUILD_DIR)/StenografistaApp $(RENDER_APP)/Contents/MacOS/$(BINARY_NAME)
 	@cp -R $(DEBUG_BUILD_DIR)/Sparkle.framework $(RENDER_APP)/Contents/MacOS/
 	@cp Resources/Info.plist $(RENDER_APP)/Contents/
+	@mkdir -p $(RENDER_APP)/Contents/Resources
+	@xcrun actool Resources/Assets.xcassets --compile $(RENDER_APP)/Contents/Resources --platform macosx \
+		--minimum-deployment-target 14.2 --accent-color AccentColor \
+		--output-partial-info-plist .build/assets-info.plist --errors --warnings >/dev/null
 	@/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $(BUNDLE_ID).render-shots" \
 		-c "Set :CFBundleName Stenografista Shots" $(RENDER_APP)/Contents/Info.plist
 	@codesign -s "$(or $(SIGN_IDENTITY),-)" --force --deep $(RENDER_APP)
