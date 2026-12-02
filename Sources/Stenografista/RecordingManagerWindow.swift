@@ -99,6 +99,8 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     // swiftlint:enable implicitly_unwrapped_optional
     var personsScrollView: NSScrollView?
     var personsTableView: NSTableView?
+    var personFilterField: NSSearchField?
+    var personMergeButton: NSButton?
     var personEntries: [SpeakerEntry] = []
     var personRows: [PersonRow] = []
     var unnamedExpanded = false
@@ -620,20 +622,27 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         guard let registry = app?.pipeline?.speakerRegistry else { return }
         let all = registry.allSpeakers()
         personEntries = all
+        let liveIds = Set(all.map(\.id))
+        if !filteredPersonIds.isSubset(of: liveIds) {
+            filteredPersonIds.formIntersection(liveIds)
+            applyFilter()
+        }
+        let query = personFilterField?.stringValue ?? ""
+        let hostName = app?.config.hostName ?? "You"
 
         var rows: [PersonRow] = []
 
-        for entry in all where entry.isHost {
+        for entry in all where entry.isHost && PersonList.matches(name: hostName, query: query) {
             rows.append(.host(entry))
         }
 
-        let named = all.filter { !$0.isHost && $0.label != nil }
+        let named = all.filter { !$0.isHost && $0.label != nil && PersonList.matches(name: $0.label, query: query) }
             .sorted { ($0.label ?? "") < ($1.label ?? "") }
         for entry in named {
             rows.append(.named(entry))
         }
 
-        let unnamed = all.filter { !$0.isHost && $0.label == nil }
+        let unnamed = all.filter { !$0.isHost && $0.label == nil && PersonList.matches(name: nil, query: query) }
             .sorted { $0.lastUpdated > $1.lastUpdated }
         if !unnamed.isEmpty {
             rows.append(.unnamedHeader(count: unnamed.count))
@@ -646,6 +655,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         personRows = rows
         personsTableView?.reloadData()
+        updatePersonMergeButton()
     }
 
     @objc func toggleUnnamedExpanded() {
@@ -718,16 +728,17 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         for candidate in candidates {
             let name = candidate.entry.label ?? "Unnamed"
             let pct = Int(candidate.sim * 100)
-            popup.addItem(withTitle: "\(name) (\(pct)% similar)")
+            let item = NSMenuItem(title: "\(name) (\(pct)% similar)", action: nil, keyEquivalent: "")
+            item.representedObject = candidate.entry.id
+            popup.menu?.addItem(item)
         }
         alert.accessoryView = popup
 
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let selectedIndex = popup.indexOfSelectedItem
-        guard selectedIndex >= 0, selectedIndex < candidates.count else { return }
-        let targetEntry = candidates[selectedIndex].entry
-        let sim = candidates[selectedIndex].sim
-        let pct = Int(sim * 100)
+        guard alert.runModal() == .alertFirstButtonReturn,
+              let selectedId = popup.selectedItem?.representedObject as? UUID,
+              let candidate = candidates.first(where: { $0.entry.id == selectedId }) else { return }
+        let targetEntry = candidate.entry
+        let pct = Int(candidate.sim * 100)
 
         let confirm = NSAlert()
         let targetName = targetEntry.label ?? "Unnamed"
@@ -739,14 +750,24 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         guard confirm.runModal() == .alertFirstButtonReturn else { return }
 
-        let sourceId = sourceEntry.id
-        let targetId = targetEntry.id
-        let outputDir = app?.config.resolvedOutputDirectory ?? ""
+        mergePersons([sourceEntry.id], into: targetEntry.id)
+    }
 
+    func mergePersons(_ sourceIds: [UUID], into targetId: UUID) {
+        let outputDir = app?.config.resolvedOutputDirectory ?? ""
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let registry = self?.app?.pipeline?.speakerRegistry else { return }
-            registry.mergeSpeakers(from: sourceId, into: targetId)
-            SpeakerRegistry.rewriteMetaFiles(replacing: sourceId, with: targetId, in: outputDir)
+            for sourceId in sourceIds {
+                registry.mergeSpeakers(from: sourceId, into: targetId)
+                SpeakerRegistry.rewriteMetaFiles(replacing: sourceId, with: targetId, in: outputDir)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                RecordingContentCache.invalidate()
+                self.loadContentForSelectedTab()
+                self.refreshSpeakerBar()
+                self.applyFilter()
+            }
         }
     }
 
@@ -760,6 +781,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         }
         applyFilter()
         personsTableView?.reloadData()
+        updatePersonMergeButton()
     }
 
     // MARK: - Right Panel
@@ -905,8 +927,14 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         self.personsScrollView = persScrollView
         self.personsTableView = persTable
 
+        let bar = buildPersonsBar()
+        container.addSubview(bar)
+
         NSLayoutConstraint.activate([
-            persScrollView.topAnchor.constraint(equalTo: container.topAnchor),
+            bar.topAnchor.constraint(equalTo: container.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            persScrollView.topAnchor.constraint(equalTo: bar.bottomAnchor),
             persScrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             persScrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             persScrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
@@ -1247,7 +1275,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                 if let hostId, speakers["You"] != nil {
                     ids.insert(hostId)
                 }
-                if !personIds.isSubset(of: ids), meta.allowsAutomaticNames, let registry {
+                if personIds.isDisjoint(with: ids), meta.allowsAutomaticNames, let registry {
                     for (label, sm) in speakers where label != "You" && !sm.noAuto {
                         if let id = sm.registryId, registry.speaker(byId: id) != nil { continue }
                         guard let emb = sm.embedding,
@@ -1255,7 +1283,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                         ids.insert(match.entry.id)
                     }
                 }
-                guard personIds.isSubset(of: ids) else { return false }
+                guard !personIds.isDisjoint(with: ids) else { return false }
             }
             guard let lower = text else { return true }
             if dateFormatter.string(from: item.timestamp).contains(lower) { return true }
