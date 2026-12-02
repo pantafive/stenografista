@@ -85,7 +85,7 @@ public enum HTMLRenderer {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
         :root {
-            --accent: #c2185b;
+            --accent: #ff4f8b;
             --green: #30d158;
             --bg: #ffffff;
             --text: #1d1d1f;
@@ -97,7 +97,7 @@ public enum HTMLRenderer {
         }
         @media (prefers-color-scheme: dark) {
             :root {
-                --accent: #ff7aa8;
+                --accent: #ff6b9d;
                 --bg: #1d1d1f;
                 --text: #f5f5f7;
                 --text-secondary: #a1a1a6;
@@ -293,7 +293,7 @@ public enum HTMLRenderer {
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <style>
         :root {
-            --accent: #c2185b;
+            --accent: #ff4f8b;
             --green: #30d158;
             --bg: #ffffff;
             --text: #1d1d1f;
@@ -305,7 +305,7 @@ public enum HTMLRenderer {
         }
         @media (prefers-color-scheme: dark) {
             :root {
-                --accent: #ff7aa8;
+                --accent: #ff6b9d;
                 --bg: #1d1d1f;
                 --text: #f5f5f7;
                 --text-secondary: #a1a1a6;
