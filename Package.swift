@@ -31,7 +31,7 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-huggingface.git", from: "0.9.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.1.6"),
         .package(url: "https://github.com/soniqo/speech-swift.git", revision: "a64e863213050403e4b2d4deb289282c646fc7f0"),
-        .package(url: "https://github.com/pantafive/gigaam-v3-mlx", branch: "timestamps")
+        .package(url: "https://github.com/kruatech/gigaam-v3-mlx", revision: "95bd42a4b9a65450a24e1898c7d84b85e0e88509")
     ],
     targets: [
         .target(
