@@ -1,5 +1,5 @@
 {
-  "originHash" : "c439adecd483fb1d3d5da1be858deecfe06d332d1de60322726fec13361286e8",
+  "originHash" : "b614357addcc2050e7c28e973c465d296c9159d694e09edbc5fcae90526a27a0",
   "pins" : [
     {
       "identity" : "argmax-oss-swift",
@@ -49,10 +49,9 @@
     {
       "identity" : "gigaam-v3-mlx",
       "kind" : "remoteSourceControl",
-      "location" : "https://github.com/pantafive/gigaam-v3-mlx",
+      "location" : "https://github.com/kruatech/gigaam-v3-mlx",
       "state" : {
-        "branch" : "timestamps",
-        "revision" : "cad33197a893d13a69f901e44e46ee5c140a5895"
+        "revision" : "95bd42a4b9a65450a24e1898c7d84b85e0e88509"
       }
     },
     {
