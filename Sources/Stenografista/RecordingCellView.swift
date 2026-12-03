@@ -1,8 +1,6 @@
 import AppKit
 
-// MARK: - RecordingCellView
-
-final class RecordingCellView: NSView {
+final class RecordingCellView: NSTableCellView {
     enum PipelineState: Equatable {
         case queuedTranscription
         case transcribing
@@ -14,156 +12,223 @@ final class RecordingCellView: NSView {
         case failed
         case noSpeech
         case none
+
+        var isActive: Bool { self == .transcribing || self == .summarizing }
     }
 
-    private let primaryLabel = NSTextField(labelWithString: "")
-    private let secondaryLabel = NSTextField(labelWithString: "")
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let subtitleLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
-
+    private let progress = ThinProgressView()
     private var state: PipelineState = .none
-    private var isHovered = false
-    private var hoverTracking: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         setupViews()
     }
 
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        setupViews()
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("RecordingCellView is built in code only")
     }
 
     private func setupViews() {
-        primaryLabel.font = Typography.rowPrimary
-        primaryLabel.textColor = .labelColor
-        primaryLabel.lineBreakMode = .byTruncatingTail
-        primaryLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(primaryLabel)
+        titleLabel.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        subtitleLabel.textColor = .secondaryLabelColor
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        statusLabel.lineBreakMode = .byTruncatingTail
+        textField = titleLabel
 
-        secondaryLabel.font = Typography.rowSecondary
-        secondaryLabel.textColor = .secondaryLabelColor
-        secondaryLabel.lineBreakMode = .byTruncatingTail
-        secondaryLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(secondaryLabel)
-
-        statusLabel.font = Typography.footer
-        statusLabel.textColor = .tertiaryLabelColor
-        statusLabel.alignment = .right
-        statusLabel.lineBreakMode = .byClipping
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
-        statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        addSubview(statusLabel)
-
+        let stack = NSStackView(views: [titleLabel, subtitleLabel, statusLabel, progress])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 2
+        stack.setCustomSpacing(6, after: statusLabel)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            primaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.large),
-            primaryLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusLabel.leadingAnchor, constant: -Spacing.small),
-            primaryLabel.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.medium),
-
-            secondaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.large),
-            secondaryLabel.trailingAnchor.constraint(lessThanOrEqualTo: statusLabel.leadingAnchor, constant: -Spacing.small),
-            secondaryLabel.topAnchor.constraint(equalTo: primaryLabel.bottomAnchor, constant: Spacing.xsmall),
-
-            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.large),
-            statusLabel.firstBaselineAnchor.constraint(equalTo: secondaryLabel.firstBaselineAnchor)
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+            subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+            statusLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+            progress.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            progress.heightAnchor.constraint(equalToConstant: 3)
         ])
     }
 
     func configure(with item: RecordingItem, state: PipelineState) {
         self.state = state
-        let heading = item.title ?? item.importedFilename
-        primaryLabel.stringValue = heading ?? item.timeString
-
-        var secondaryParts: [String] = []
-        if heading != nil { secondaryParts.append(item.timeString) }
-        secondaryParts.append(item.durationString ?? "—")
-        if item.importedFilename != nil {
-            secondaryParts.append("Imported")
-        } else if let appName = item.sourceAppName {
-            secondaryParts.append(appName)
-        }
-        secondaryLabel.stringValue = secondaryParts.joined(separator: " · ")
-
-        statusLabel.stringValue = Self.statusText(for: state)
-        if state == .failed || state == .noSpeech, let reason = item.processingReason {
-            toolTip = reason
-        } else {
-            toolTip = Self.tooltip(for: state)
-        }
-        refreshStatusColor()
-        updateTrackingAreas()
+        titleLabel.stringValue = Self.title(for: item)
+        subtitleLabel.stringValue = Self.subtitle(for: item)
+        let status = Self.statusText(for: state)
+        statusLabel.stringValue = status ?? ""
+        statusLabel.isHidden = status == nil
+        statusLabel.textColor = state == .failed ? .controlAccentColor : .secondaryLabelColor
+        progress.isHidden = !state.isActive
+        progress.isAnimating = state.isActive
+        toolTip = (state == .failed || state == .noSpeech ? item.processingReason : nil) ?? Self.tooltip(for: state)
+        setAccessibilityLabel([titleLabel.stringValue, subtitleLabel.stringValue, status].compactMap { $0 }.joined(separator: ", "))
     }
 
-    static func statusText(for state: PipelineState) -> String {
+    func configureImporting(_ name: String) {
+        state = .transcribing
+        titleLabel.stringValue = name
+        subtitleLabel.stringValue = "Importing\u{2026}"
+        statusLabel.isHidden = true
+        progress.isHidden = false
+        progress.fraction = nil
+        progress.isAnimating = true
+        toolTip = nil
+        setAccessibilityLabel("\(name), importing")
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            let emphasized = backgroundStyle == .emphasized
+            subtitleLabel.textColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            statusLabel.textColor = emphasized ? .alternateSelectedControlTextColor
+                : state == .failed ? .controlAccentColor : .secondaryLabelColor
+        }
+    }
+
+    static func height(for state: PipelineState) -> CGFloat {
+        if state.isActive { return 76 }
+        return statusText(for: state) == nil ? 50 : 67
+    }
+
+    static func title(for item: RecordingItem) -> String {
+        item.title ?? item.importedFilename ?? "Untitled Recording"
+    }
+
+    static func subtitle(for item: RecordingItem) -> String {
+        var parts: [String] = []
+        if item.isImported, let name = item.importedFilename, item.title != nil, item.title != name {
+            parts.append(name)
+        } else {
+            parts.append(item.timeString)
+            if !item.isImported, let app = item.sourceAppName { parts.append(app) }
+        }
+        if let duration = item.duration { parts.append(minutesText(duration)) }
+        return parts.joined(separator: "  \u{00B7}  ")
+    }
+
+    static func minutesText(_ seconds: TimeInterval) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        guard minutes >= 60 else { return "\(minutes) min" }
+        let rest = minutes % 60
+        return rest == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(rest) min"
+    }
+
+    static func statusText(for state: PipelineState) -> String? {
         switch state {
-        case .queuedTranscription, .queuedSummary: return "queued"
-        case .transcribing: return "transcribing…"
-        case .summarizing: return "summarizing…"
-        case .waitingForMemory: return "low memory"
-        case .done: return "ready"
-        case .cancelled: return "skipped"
-        case .failed: return "failed"
-        case .noSpeech: return "no speech"
-        case .none: return ""
+        case .queuedTranscription: return "Waiting to transcribe"
+        case .transcribing: return "Transcribing\u{2026}"
+        case .queuedSummary: return "Waiting to summarize"
+        case .summarizing: return "Summarizing\u{2026}"
+        case .waitingForMemory: return "Waiting for memory"
+        case .cancelled: return "Skipped"
+        case .failed: return "Failed"
+        case .noSpeech: return "No speech"
+        case .done, .none: return nil
         }
     }
 
     static func tooltip(for state: PipelineState) -> String? {
         switch state {
         case .queuedTranscription: return "Queued for transcription"
-        case .transcribing: return "Transcribing…"
+        case .transcribing: return "Transcribing\u{2026}"
         case .queuedSummary: return "Queued for summary"
-        case .summarizing: return "Summarizing…"
-        case .waitingForMemory: return "Waiting for memory — resumes automatically"
-        case .done: return "Transcript & summary ready"
-        case .cancelled: return "Skipped — won't be processed automatically"
-        case .failed: return "Summarization failed repeatedly — Re-summarize to retry, or pick a smaller model"
-        case .noSpeech: return "No speech detected — nothing to summarize"
+        case .summarizing: return "Summarizing\u{2026}"
+        case .waitingForMemory: return "Waiting for memory \u{2014} resumes automatically"
+        case .done: return nil
+        case .cancelled: return "Skipped \u{2014} won\u{2019}t be processed automatically"
+        case .failed: return "Summarization failed repeatedly \u{2014} Summarize Again to retry, or pick a smaller model"
+        case .noSpeech: return "No speech detected \u{2014} nothing to summarize"
         case .none: return nil
         }
     }
+}
 
-    private var isActive: Bool { state == .transcribing || state == .summarizing }
-
-    private func refreshStatusColor() {
-        statusLabel.textColor = (isActive || isHovered) ? .labelColor : .tertiaryLabelColor
+final class ListRowView: NSTableRowView {
+    override var isEmphasized: Bool {
+        get { true }
+        set { _ = newValue }
     }
 
-    // MARK: - Hover
+    override var interiorBackgroundStyle: NSView.BackgroundStyle {
+        isSelected ? .emphasized : .normal
+    }
 
-    private func pointerIsInside() -> Bool {
-        guard let window, !isHiddenOrHasHiddenAncestor else { return false }
-        let p = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        return bounds.contains(p)
+    override var isGroupRowStyle: Bool {
+        get { false }
+        set { _ = newValue }
+    }
+
+    override func drawSelection(in _: NSRect) {
+        Palette.accent.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: Spacing.small, dy: 0), xRadius: 10, yRadius: 10).fill()
+    }
+}
+
+final class ThinProgressView: NSView {
+    private let bar = CALayer()
+
+    var isAnimating = false {
+        didSet {
+            guard isAnimating != oldValue else { return }
+            needsLayout = true
+        }
+    }
+
+    var fraction: Double? {
+        didSet {
+            guard fraction != oldValue else { return }
+            needsLayout = true
+        }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 1.5
+        layer?.masksToBounds = true
+        bar.cornerRadius = 1.5
+        layer?.addSublayer(bar)
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("ThinProgressView is built in code only")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = Palette.fill2.cgColor
+            bar.backgroundColor = NSColor.controlAccentColor.cgColor
+        }
     }
 
     override func layout() {
         super.layout()
-        let inside = pointerIsInside()
-        if inside != isHovered {
-            isHovered = inside
-            refreshStatusColor()
-        }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTracking { removeTrackingArea(hoverTracking) }
-        let area = NSTrackingArea(rect: bounds,
-                                  options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverTracking = area
-    }
-
-    override func mouseEntered(with _: NSEvent) {
-        isHovered = true
-        refreshStatusColor()
-    }
-
-    override func mouseExited(with _: NSEvent) {
-        isHovered = false
-        refreshStatusColor()
+        let width = bounds.width * min(1, max(0, fraction ?? 0.42))
+        CATransaction.begin()
+        CATransaction.setDisableActions(fraction == nil)
+        bar.frame = CGRect(x: 0, y: 0, width: width, height: bounds.height)
+        CATransaction.commit()
+        bar.removeAnimation(forKey: "slide")
+        guard isAnimating, fraction == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let slide = CABasicAnimation(keyPath: "position.x")
+        slide.fromValue = -width / 2
+        slide.toValue = bounds.width + width / 2
+        slide.duration = 1.4
+        slide.repeatCount = .infinity
+        bar.add(slide, forKey: "slide")
     }
 }

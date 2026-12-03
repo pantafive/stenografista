@@ -13,16 +13,8 @@ final class ConfirmationPanel: NSPanel {
 
     init(timeout: TimeInterval, triggeringApp: TriggeringApp? = nil) {
         self.triggeringApp = triggeringApp
-
-        let width: CGFloat = 320
-        let height: CGFloat = triggeringApp != nil ? 96 : 72
-
-        let screenFrame = NSScreen.main?.visibleFrame ?? .zero
-        let x = screenFrame.maxX - width - 12
-        let y = screenFrame.maxY - height - 8
-
         super.init(
-            contentRect: NSRect(x: x, y: y, width: width, height: height),
+            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 120),
             styleMask: [.nonactivatingPanel, .titled, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -37,107 +29,110 @@ final class ConfirmationPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(button)?.isHidden = true
+        }
 
         setupContent(timeout: timeout)
+        guard let contentView else { return }
+        contentView.layoutSubtreeIfNeeded()
+        let size = NSSize(width: Self.width, height: contentView.fittingSize.height)
+        let screenFrame = NSScreen.main?.visibleFrame ?? .zero
+        setFrame(NSRect(x: screenFrame.maxX - size.width - 12, y: screenFrame.maxY - size.height - 8,
+                        width: size.width, height: size.height), display: false)
     }
+
+    private static let width: CGFloat = 356
 
     private func setupContent(timeout: TimeInterval) {
         let container = NSVisualEffectView()
-        container.material = .hudWindow
+        container.material = .popover
         container.state = .active
         container.wantsLayer = true
-        container.layer?.cornerRadius = 12
+        container.layer?.cornerRadius = 16
         container.layer?.masksToBounds = true
-
         contentView = container
 
         countdownBar.wantsLayer = true
         countdownBar.layer?.backgroundColor = BrandColors.accent.cgColor
         countdownBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(countdownBar)
-
         let barWidth = countdownBar.widthAnchor.constraint(equalTo: container.widthAnchor)
         countdownConstraint = barWidth
 
+        let tile = NSView()
+        tile.wantsLayer = true
+        tile.layer?.cornerRadius = 8
+        tile.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
+        let icon = NSImageView()
+        icon.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
+        icon.contentTintColor = BrandColors.accent
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        tile.addSubview(icon)
+
+        let titleLabel = NSTextField(labelWithString: "Record this call?")
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        let who = triggeringApp?.name ?? "An app"
+        let detailLabel = NSTextField(labelWithString: "\(who) is using the microphone.")
+        detailLabel.font = .systemFont(ofSize: 12)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.lineBreakMode = .byTruncatingTail
+        let text = NSStackView(views: [titleLabel, detailLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+
+        let ignore = NSButton(title: "Ignore", target: self, action: #selector(discardTapped))
+        ignore.controlSize = .large
+        SettingsViewController.styleSecondary(ignore)
+        let record = NSButton(title: "Record", target: self, action: #selector(keepTapped))
+        record.controlSize = .large
+        record.bezelStyle = .push
+        record.keyEquivalent = "\r"
+        record.bezelColor = BrandColors.accent
+        if #available(macOS 26.0, *) { record.bezelStyle = .glass }
+        let buttons = NSStackView(views: [ignore, record])
+        buttons.distribution = .fillEqually
+        buttons.spacing = 8
+
+        var views: [NSView] = [tile, text, buttons]
+        if let app = triggeringApp {
+            let checkbox = NSButton(checkboxWithTitle: "Don\u{2019}t record \(app.name)", target: nil, action: nil)
+            checkbox.font = .systemFont(ofSize: 11)
+            checkbox.state = .off
+            excludeCheckbox = checkbox
+            views.append(checkbox)
+        }
+        for view in views {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            container.addSubview(view)
+        }
+        let bottomView = excludeCheckbox ?? buttons
         NSLayoutConstraint.activate([
             countdownBar.topAnchor.constraint(equalTo: container.topAnchor),
             countdownBar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             countdownBar.heightAnchor.constraint(equalToConstant: 3),
-            barWidth
+            barWidth,
+            container.widthAnchor.constraint(equalToConstant: Self.width),
+            tile.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            tile.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            tile.widthAnchor.constraint(equalToConstant: 36),
+            tile.heightAnchor.constraint(equalToConstant: 36),
+            icon.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+            text.leadingAnchor.constraint(equalTo: tile.trailingAnchor, constant: 12),
+            text.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -14),
+            text.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
+            buttons.topAnchor.constraint(equalTo: tile.bottomAnchor, constant: 12),
+            buttons.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
+            buttons.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
+            bottomView.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14)
         ])
-
-        let titleLabel = NSTextField(labelWithString: "Call Detected")
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = .white
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(titleLabel)
-
-        let iconView = NSImageView()
-        let iconName = "phone.badge.waveform"
-        if let img = NSImage(systemSymbolName: iconName, accessibilityDescription: nil) {
-            iconView.image = img
-            iconView.contentTintColor = BrandColors.accent
-        }
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(iconView)
-
-        let discardButton = NSButton(title: "Ignore", target: self, action: #selector(discardTapped))
-        discardButton.bezelStyle = .rounded
-        discardButton.controlSize = .large
-        discardButton.contentTintColor = NSColor(white: 1.0, alpha: 0.6)
-        discardButton.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(discardButton)
-
-        let keepButton = NSButton(title: "Start", target: self, action: #selector(keepTapped))
-        keepButton.isBordered = false
-        keepButton.keyEquivalent = "\r"
-        keepButton.wantsLayer = true
-        keepButton.layer?.backgroundColor = BrandColors.accent.cgColor
-        keepButton.layer?.cornerRadius = 6
-        keepButton.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large), weight: .medium)
-        keepButton.contentTintColor = .white
-        keepButton.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(keepButton)
-
-        let rowCenterY: CGFloat = triggeringApp != nil ? -4 : 2
-
-        NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            iconView.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: rowCenterY),
-            iconView.widthAnchor.constraint(equalToConstant: 20),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
-
-            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
-            titleLabel.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: rowCenterY),
-
-            discardButton.trailingAnchor.constraint(equalTo: keepButton.leadingAnchor, constant: -8),
-            discardButton.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: rowCenterY),
-
-            keepButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            keepButton.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: rowCenterY),
-            keepButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 60),
-            keepButton.heightAnchor.constraint(equalToConstant: 28)
-        ])
-
-        if let app = triggeringApp {
-            let checkbox = NSButton(checkboxWithTitle: "Don't record \(app.name)", target: nil, action: nil)
-            checkbox.font = .systemFont(ofSize: 11)
-            checkbox.translatesAutoresizingMaskIntoConstraints = false
-            checkbox.state = .off
-            let checkboxAttr = NSAttributedString(
-                string: "Don't record \(app.name)",
-                attributes: [
-                    .foregroundColor: NSColor.white,
-                    .font: NSFont.systemFont(ofSize: 11)
-                ]
-            )
-            checkbox.attributedTitle = checkboxAttr
-            container.addSubview(checkbox)
-            self.excludeCheckbox = checkbox
-
+        if let checkbox = excludeCheckbox {
             NSLayoutConstraint.activate([
-                checkbox.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-                checkbox.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8)
+                checkbox.topAnchor.constraint(equalTo: buttons.bottomAnchor, constant: 10),
+                checkbox.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14)
             ])
         }
 

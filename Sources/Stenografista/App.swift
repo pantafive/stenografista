@@ -41,6 +41,8 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var _isMonitoring = false
     var _isMicActive = false
     var _lastDecision: AutoRecordDecision?
+    var _recordingAppName: String?
+    var _isHoldingAfterMicRelease = false
     var _systemAudioTestRunning = false
     let importer = MediaImportCoordinator()
     let mediaImportJobs = MediaImportJobs()
@@ -140,7 +142,10 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             config: _config,
             retryCountdownText: pipelineStatus?.retryCountdownText,
             memoryDeferredCount: pipelineStatus?.memoryDeferredCount ?? 0,
-            lastDecision: _lastDecision
+            lastDecision: _lastDecision,
+            recordingAppName: _state == .recording || _state == .stopping ? _recordingAppName : nil,
+            isHoldingAfterMicRelease: _state == .recording && _isHoldingAfterMicRelease,
+            processingPath: pipelineStatus?.isBusy == true ? pipelineStatus?.currentMergedPath : nil
         )
     }
 
@@ -216,6 +221,10 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
         )
         let (newState, actions) = StateMachine.transition(from: _state, on: event, context: ctx)
         _state = newState
+        if newState == .idle {
+            _recordingAppName = nil
+            _isHoldingAfterMicRelease = false
+        }
         for action in actions { execute(action) }
     }
 

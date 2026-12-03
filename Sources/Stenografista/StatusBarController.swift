@@ -19,13 +19,14 @@ public final class StatusBarController: NSObject {
     private var confirmationPanel: ConfirmationPanel?
     private var recordingManagerWindow: RecordingManagerWindow?
     private lazy var settingsViewController = SettingsViewController(app: app)
-    private lazy var homeViewController = HomeViewController(actions: self)
+    private lazy var callStatus = StatusItemController(actions: self)
+    private var consentApp: TriggeringApp?
     private var presentation = AppControlPresentation.starting
     private var recordingStartedAt: Date?
     private var quitInProgress = false
-    private var checkForUpdatesItem: NSMenuItem?
     private var updateAvailableItem: NSMenuItem?
-    private var preventSleepMenuItem: NSMenuItem?
+    private let lastDecisionSeparator = NSMenuItem.separator()
+    private var headerTimer: Timer?
 
     private var errorSeparator: NSMenuItem!
     private var errorHeaderItem: NSMenuItem!
@@ -64,7 +65,6 @@ public final class StatusBarController: NSObject {
                 let title = "Update Available (v\(version))"
                 self?.updateAvailableItem?.title = title
                 self?.updateAvailableItem?.isHidden = false
-                self?.homeViewController.setUpdateTitle(title)
             }
         }
 
@@ -87,18 +87,7 @@ public final class StatusBarController: NSObject {
 
     private func setupMenu() {
         let menu = NSMenu()
-
-        let openItem = NSMenuItem(title: "Open Stenografista", action: #selector(showHome), keyEquivalent: "1")
-        openItem.target = self
-        menu.addItem(openItem)
-        let recordingsItem = NSMenuItem(title: "Recordings", action: #selector(showRecordings), keyEquivalent: "2")
-        recordingsItem.target = self
-        menu.addItem(recordingsItem)
-        let filesItem = NSMenuItem(title: "Files", action: #selector(showFiles), keyEquivalent: "5")
-        filesItem.target = self
-        menu.addItem(filesItem)
-
-        menu.addItem(.separator())
+        menu.delegate = self
 
         statusMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         statusMenuItem.isEnabled = false
@@ -117,7 +106,7 @@ public final class StatusBarController: NSObject {
         errorTrailingSeparator.isHidden = true
         menu.addItem(errorTrailingSeparator)
 
-        toggleMenuItem = NSMenuItem(title: "", action: #selector(toggleMonitoring), keyEquivalent: "")
+        toggleMenuItem = NSMenuItem(title: "Stop Recording", action: #selector(toggleMonitoring), keyEquivalent: "r")
         toggleMenuItem.target = self
         toggleMenuItem.isHidden = true
         menu.addItem(toggleMenuItem)
@@ -127,15 +116,13 @@ public final class StatusBarController: NSObject {
         discardMenuItem.isHidden = true
         menu.addItem(discardMenuItem)
 
-        startRecordingMenuItem = NSMenuItem(title: "", action: #selector(manualStartRecording), keyEquivalent: "")
+        startRecordingMenuItem = NSMenuItem(title: "Start Recording", action: #selector(manualStartRecording), keyEquivalent: "r")
         startRecordingMenuItem.target = self
-        let startTitle = NSAttributedString(string: "● Start Recording", attributes: [
-            .foregroundColor: BrandColors.accent,
-            .font: NSFont.systemFont(ofSize: 14, weight: .semibold)
-        ])
-        startRecordingMenuItem.attributedTitle = startTitle
         startRecordingMenuItem.isHidden = true
         menu.addItem(startRecordingMenuItem)
+
+        lastDecisionSeparator.isHidden = true
+        menu.addItem(lastDecisionSeparator)
 
         lastDecisionMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         lastDecisionMenuItem.isEnabled = false
@@ -144,23 +131,13 @@ public final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
+        let openItem = NSMenuItem(title: "Open Stenografista", action: #selector(showHome), keyEquivalent: "")
+        openItem.target = self
+        menu.addItem(openItem)
+
         let settingsItem = NSMenuItem(title: "Settings\u{2026}", action: #selector(openSettings), keyEquivalent: ",")
         settingsItem.target = self
         menu.addItem(settingsItem)
-
-        let preventSleep = NSMenuItem(
-            title: "Prevent Sleep While Processing",
-            action: #selector(togglePreventSleep), keyEquivalent: ""
-        )
-        preventSleep.target = self
-        preventSleep.state = app.config.preventSleepWhileProcessing ? .on : .off
-        menu.addItem(preventSleep)
-        preventSleepMenuItem = preventSleep
-
-        let updatesItem = NSMenuItem(title: "Check for Updates\u{2026}", action: #selector(checkForUpdates), keyEquivalent: "")
-        updatesItem.target = self
-        menu.addItem(updatesItem)
-        self.checkForUpdatesItem = updatesItem
 
         let updateAvailable = NSMenuItem(title: "", action: #selector(checkForUpdates), keyEquivalent: "")
         updateAvailable.target = self
@@ -180,7 +157,7 @@ public final class StatusBarController: NSObject {
             fallback.isTemplate = true
             statusItem.button?.image = fallback
         }
-        statusMenuItem.title = "Starting..."
+        refreshStatusHeader()
 
         statusItem.menu = menu
     }
@@ -244,7 +221,7 @@ public final class StatusBarController: NSObject {
 
         let viewMenu = NSMenu(title: "View")
         let tabs: [(String, RecordingManagerWindow.Tab, String)] = [
-            ("Home", .home, "1"), ("Recordings", .recordings, "2"), ("Files", .files, "5"), ("Persons", .persons, "3"), ("Settings", .settings, "4")
+            ("Recordings", .recordings, "1"), ("Imported", .imported, "2"), ("People", .people, "3")
         ]
         for (title, tab, shortcut) in tabs {
             let item = viewMenu.addItem(withTitle: title, action: #selector(selectTab(_:)), keyEquivalent: shortcut)
@@ -295,8 +272,16 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func importMedia() {
-        mainWindow.show()
-        mainWindow.importMediaFromToolbar()
+        mainWindow.show(tab: .imported)
+        mainWindow.chooseFilesToImport()
+    }
+
+    public func importOpenedFiles(_ urls: [URL]) -> Bool {
+        let media = MediaImportPanel.importableURLs(urls)
+        guard !media.isEmpty else { return false }
+        mainWindow.show(tab: .imported)
+        mainWindow.importMedia(media)
+        return true
     }
 
     @objc private func openSettings() {
@@ -310,7 +295,7 @@ public final class StatusBarController: NSObject {
 
     @objc private func focusSearchField() {
         let window = mainWindow
-        window.show(tab: window.currentTab == .files ? .files : .recordings)
+        window.show(tab: window.currentTab == .imported ? .imported : .recordings)
         window.window?.makeFirstResponder(window.searchField)
     }
 
@@ -318,7 +303,6 @@ public final class StatusBarController: NSObject {
 
     private func updateUI() {
         guard let s = appState else { return }
-        preventSleepMenuItem?.state = s.config.preventSleepWhileProcessing ? .on : .off
 
         let state = s.state
         let isPendingConsent = state == .pendingConsent
@@ -336,17 +320,22 @@ public final class StatusBarController: NSObject {
         presentation = AppControlPresentation(s)
         discardMenuItem.isHidden = !presentation.canDiscard
         startRecordingMenuItem.isHidden = !presentation.canStart
-        lastDecisionMenuItem.title = presentation.lastDecisionTitle ?? ""
+        lastDecisionMenuItem.attributedTitle = StatusMenuHeader.note(presentation.lastDecisionTitle ?? "")
         lastDecisionMenuItem.isHidden = presentation.lastDecisionTitle == nil
-        statusMenuItem.title = presentation.statusTitle
-        toggleMenuItem.title = "Stop Recording"
+        lastDecisionSeparator.isHidden = lastDecisionMenuItem.isHidden
+        refreshStatusHeader()
         toggleMenuItem.isHidden = !presentation.showsStop
         if s.state == .idle, s.isTranscribing {
             Log.info("Transcription status: \(presentation.statusTitle) (progress: \(s.progressStatus?.compactText ?? "nil"))", tag: "StatusBar")
         }
 
         updateStatusBarIcon(s)
-        homeViewController.update(presentation: presentation, errors: s.errors, recordingStartedAt: recordingStartedAt)
+        updateCallStatus()
+    }
+
+    private func updateCallStatus() {
+        let consentName = appState?.state == .pendingConsent ? consentApp?.name : nil
+        callStatus.update(state: appState, consentAppName: consentName, recordingStartedAt: recordingStartedAt)
     }
 
     private func handleStateTransitions(isPendingConsent: Bool, isRecording: Bool) {
@@ -426,7 +415,7 @@ public final class StatusBarController: NSObject {
     }
 
     private func presentErrorDetail(_ error: AppError) {
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = error.kind.displayName
         alert.informativeText = error.message
         if let hint = error.hint {
@@ -474,6 +463,7 @@ public final class StatusBarController: NSObject {
 
     private func showConsentPrompt() {
         dismissConfirmationPanel()
+        consentApp = nil
 
         detectTriggeringApp { [weak self] triggeringApp in
             guard let self else { return }
@@ -486,6 +476,8 @@ public final class StatusBarController: NSObject {
 
             DispatchQueue.main.async {
                 guard self.appState?.state == .pendingConsent else { return }
+                self.consentApp = triggeringApp
+                self.updateCallStatus()
 
                 let panel = ConfirmationPanel(
                     timeout: self.app.consentTimeout,
@@ -537,7 +529,7 @@ public final class StatusBarController: NSObject {
     // MARK: - Actions
 
     @objc private func discardRecording() {
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = "Discard this recording?"
         alert.informativeText = "The audio recorded so far is deleted and cannot be recovered."
         alert.alertStyle = .warning
@@ -554,7 +546,7 @@ public final class StatusBarController: NSObject {
     static func confirmMCPPrivacyNotice() -> Bool {
         let noticeKey = "mcpPrivacyNoticeShown"
         guard !UserDefaults.standard.bool(forKey: noticeKey) else { return true }
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = "Share recordings with your AI agent?"
         alert.informativeText = "Any agent you connect to the MCP server can read your transcripts "
             + "and summaries. If that agent uses a cloud model, what it reads is sent to its provider. "
@@ -564,10 +556,6 @@ public final class StatusBarController: NSObject {
         guard alert.runModal() == .alertFirstButtonReturn else { return false }
         UserDefaults.standard.set(true, forKey: noticeKey)
         return true
-    }
-
-    @objc private func togglePreventSleep() {
-        app.setPreventSleepWhileProcessing(!app.config.preventSleepWhileProcessing)
     }
 
     @objc private func toggleMonitoring() {
@@ -588,13 +576,13 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func showHome() {
-        mainWindow.show(tab: .home)
+        mainWindow.show()
     }
 
     private var mainWindow: RecordingManagerWindow {
         if let recordingManagerWindow { return recordingManagerWindow }
         let window = RecordingManagerWindow(app: app)
-        window.home = homeViewController
+        window.callStatus = callStatus
         window.settings = settingsViewController
         recordingManagerWindow = window
         return window
@@ -616,12 +604,12 @@ public final class StatusBarController: NSObject {
         mainWindow.show(tab: .recordings)
     }
 
-    @objc private func showFiles() {
-        mainWindow.show(tab: .files)
+    @objc private func showImported() {
+        mainWindow.show(tab: .imported)
     }
 
     @objc private func showAbout() {
-        mainWindow.showSettings(section: .about)
+        mainWindow.showAbout()
     }
 
     @objc private func quitApp() {
@@ -636,7 +624,7 @@ public final class StatusBarController: NSObject {
         }
         recordingManagerWindow?.pausePlayback()
         if let question = quitQuestion(appState) {
-            let alert = NSAlert()
+            let alert = NSAlert.branded()
             alert.messageText = question.title
             alert.informativeText = question.text
             alert.alertStyle = .warning
@@ -705,7 +693,7 @@ extension StatusBarController {
         menu.addItem(.separator())
         menu.addItem(dockItem("Open Stenografista", #selector(showHome)))
         menu.addItem(dockItem("Recordings", #selector(showRecordings)))
-        menu.addItem(dockItem("Files", #selector(showFiles)))
+        menu.addItem(dockItem("Imported", #selector(showImported)))
         menu.addItem(dockItem("Import\u{2026}", #selector(importMedia)))
         menu.addItem(dockItem("Settings\u{2026}", #selector(openSettings)))
         let updateTitle = updateAvailableItem?.isHidden == false ? updateAvailableItem?.title : nil
@@ -753,12 +741,123 @@ extension StatusBarController: NSMenuItemValidation {
 
 // MARK: - Home Window
 
-extension StatusBarController: HomeActions {
-    func homeStartRecording() { app.manualStartRecording() }
-    func homeStopRecording() { app.stopRecording() }
-    func homeDiscardRecording() { discardRecording() }
-    func homeIgnoreCall() { app.cancelPendingConsent() }
-    func homeCheckForUpdates() { checkForUpdates() }
-    func homeShowError(_ error: AppError) { presentErrorDetail(error) }
-    func homeOpenPrivacySettings() { openPrivacySettings() }
+extension StatusBarController: StatusItemActions {
+    func statusController(_ card: StatusItemController, perform action: SidebarStatus.Action, from sender: NSView) {
+        switch action {
+        case .recordNow: app.manualStartRecording()
+        case .record:
+            app.approveRecording(triggeringApp: consentApp)
+            dismissConfirmationPanel()
+        case .ignore: app.cancelPendingConsent()
+        case .stop: app.stopRecording()
+        case .discard: discardRecording()
+        case .openPrivacySettings: openPrivacySettings()
+        case .showErrors: showErrors(card.errors, from: sender)
+        }
+    }
+
+    private func showErrors(_ errors: [AppError], from sender: NSView) {
+        if errors.count == 1, let error = errors.first {
+            presentErrorDetail(error)
+            return
+        }
+        let menu = NSMenu()
+        for error in errors {
+            let item = NSMenuItem(title: AppControlPresentation.errorTitle(error), action: #selector(showErrorDetail(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = error
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+}
+
+extension StatusBarController: NSMenuDelegate {
+    public func menuWillOpen(_ menu: NSMenu) {
+        guard menu === statusItem.menu else { return }
+        refreshStatusHeader()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refreshStatusHeader() }
+        RunLoop.main.add(timer, forMode: .common)
+        headerTimer = timer
+    }
+
+    public func menuDidClose(_ menu: NSMenu) {
+        guard menu === statusItem.menu else { return }
+        headerTimer?.invalidate()
+        headerTimer = nil
+    }
+
+    func refreshStatusHeader() {
+        guard let s = appState else {
+            statusMenuItem.attributedTitle = StatusMenuHeader.title(SidebarStatus.starting.title, subtitle: nil)
+            return
+        }
+        let consentName = s.state == .pendingConsent ? consentApp?.name : nil
+        let status = SidebarStatus.make(s, consentAppName: consentName, elapsed: recordingStartedAt.map { Date().timeIntervalSince($0) })
+        let busy = s.isMerging || s.isTranscribing || s.isSummarizing || s.progressStatus != nil
+        let subtitle: String?
+        switch s.state {
+        case .recording, .stopping, .pendingConsent: subtitle = status.detail
+        case .idle: subtitle = busy ? presentation.statusTitle : nil
+        }
+        statusMenuItem.attributedTitle = StatusMenuHeader.title(status.title, subtitle: subtitle)
+        statusMenuItem.image = StatusMenuHeader.dot(status.tone)
+    }
+}
+
+enum StatusMenuHeader {
+    static func title(_ title: String, subtitle: String?) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: title, attributes: [
+            .font: NSFont.menuFont(ofSize: 13).bold, .foregroundColor: NSColor.labelColor
+        ])
+        if let subtitle, !subtitle.isEmpty {
+            text.append(NSAttributedString(string: "\n" + subtitle, attributes: [
+                .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor
+            ]))
+        }
+        return text
+    }
+
+    static func note(_ text: String) -> NSAttributedString {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        return NSAttributedString(string: wrapped(text, width: 38), attributes: [
+            .font: NSFont.menuFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: style
+        ])
+    }
+
+    static func wrapped(_ text: String, width: Int) -> String {
+        var lines: [String] = []
+        var line = ""
+        for word in text.split(separator: " ") {
+            if !line.isEmpty, line.count + word.count + 1 > width {
+                lines.append(line)
+                line = ""
+            }
+            line += line.isEmpty ? String(word) : " " + word
+        }
+        lines.append(line)
+        return lines.joined(separator: "\n")
+    }
+
+    static func dot(_ tone: SidebarStatus.Tone) -> NSImage {
+        let color: NSColor
+        switch tone {
+        case .listening: color = .systemGreen
+        case .prompt, .danger, .warning: color = .controlAccentColor
+        case .recording: color = BrandColors.recording
+        case .neutral: color = .tertiaryLabelColor
+        }
+        return NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
+            color.withAlphaComponent(0.25).setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            color.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 3.5, dy: 3.5)).fill()
+            return true
+        }
+    }
+}
+
+private extension NSFont {
+    var bold: NSFont { NSFontManager.shared.convert(self, toHaveTrait: .boldFontMask) }
 }

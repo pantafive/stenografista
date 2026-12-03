@@ -92,6 +92,7 @@ extension App {
         queue.async { [weak self] in
             guard let self else { return }
             self.log("Mic activated (state: \(self._state))")
+            self._isHoldingAfterMicRelease = false
 
             if self._state == .stopping {
                 let externalApps = self.externalAppsUsingMic()
@@ -119,6 +120,7 @@ extension App {
         queue.async { [weak self] in
             guard let self, self._state == .recording || self._state == .stopping else { return }
             self.noteDecision(AutoRecordDecision.held(playingApps))
+            self._isHoldingAfterMicRelease = true
             self.notifyStateChange()
         }
     }
@@ -162,6 +164,8 @@ extension App {
             let metaPath = PathUtils.metaPath(for: mergedPath)
             let triggeringApp = pendingTriggeringApp
             pendingTriggeringApp = nil
+            _recordingAppName = triggeringApp?.name
+            _isHoldingAfterMicRelease = false
             let sourceApp = triggeringApp.map {
                 RecordingMetadata.SourceApp(bundleID: $0.bundleID, name: $0.name)
             }

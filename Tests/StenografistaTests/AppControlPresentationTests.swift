@@ -76,24 +76,60 @@ struct AppControlPresentationTests {
     }
 
     @Test func elapsedTextFormats() {
-        #expect(HomeViewController.elapsedText(7) == "0:07")
-        #expect(HomeViewController.elapsedText(247) == "4:07")
-        #expect(HomeViewController.elapsedText(3765) == "1:02:45")
+        #expect(SidebarStatus.elapsedText(7) == "0:07")
+        #expect(SidebarStatus.elapsedText(247) == "4:07")
+        #expect(SidebarStatus.elapsedText(3765) == "1:02:45")
     }
 
-    private func recording(_ title: String?, minutesAgo: Double, app: String?) -> RecordingItem {
+    private func recording(_ title: String?, minutesAgo: Double, app: String?, imported: String? = nil) -> RecordingItem {
         RecordingItem(
             timestamp: Date().addingTimeInterval(-minutesAgo * 60), timestampString: "t", mergedPath: "/tmp/\(minutesAgo)_merged.m4a",
-            hasMic: true, hasSystem: true, hasTranscript: true, hasSummary: true, hasAudio: true, duration: nil,
-            title: title, sourceAppName: app, sourceAppBundleID: nil, importedFilename: nil,
+            hasMic: true, hasSystem: true, hasTranscript: true, hasSummary: true, hasAudio: true, duration: 899,
+            title: title, sourceAppName: app, sourceAppBundleID: nil, importedFilename: imported,
             processingTerminal: nil, processingReason: nil
         )
     }
 
-    @Test func recentRowTexts() {
-        #expect(HomeViewController.recentTitle(recording(nil, minutesAgo: 1, app: nil)) == "Untitled recording")
-        #expect(HomeViewController.recentTitle(recording("Sync", minutesAgo: 1, app: nil)) == "Sync")
-        #expect(HomeViewController.recentSubtitle(recording("Sync", minutesAgo: 1, app: "Zoom")).hasSuffix(" \u{00B7} Zoom"))
+    @Test func detailMetaLine() {
+        let call = recording("Sync", minutesAgo: 1, app: "Zoom")
+        let date = DateFormatter()
+        date.dateStyle = .full
+        date.timeStyle = .short
+        let day = date.string(from: call.timestamp)
+        #expect(RecordingManagerWindow.metaLine(for: call, participants: ["Alice", "Bob"])
+            == "\(day)  \u{00B7}  14:59  \u{00B7}  Zoom  \u{00B7}  Alice, Bob")
+        var file = recording("Field notes", minutesAgo: 1, app: "Zoom", imported: "coast.m4a")
+        file.isImported = true
+        #expect(RecordingManagerWindow.metaLine(for: file, participants: []) == "\(day)  \u{00B7}  14:59  \u{00B7}  coast.m4a")
+    }
+
+    @Test func rowTexts() {
+        let call = recording("Sync", minutesAgo: 1, app: "Zoom")
+        #expect(RecordingCellView.title(for: recording(nil, minutesAgo: 1, app: nil)) == "Untitled Recording")
+        #expect(RecordingCellView.subtitle(for: call) == "\(call.timeString)  \u{00B7}  Zoom  \u{00B7}  15 min")
+        var file = recording("Field notes", minutesAgo: 1, app: nil, imported: "coast.m4a")
+        file.isImported = true
+        #expect(RecordingCellView.subtitle(for: file) == "coast.m4a  \u{00B7}  15 min")
+        #expect(RecordingCellView.minutesText(20) == "1 min")
+        #expect(RecordingCellView.minutesText(4770) == "1 h 20 min")
+        #expect(RecordingCellView.statusText(for: .done) == nil)
+        #expect(RecordingCellView.statusText(for: .transcribing) == "Transcribing\u{2026}")
+    }
+
+    @Test func dayTitles() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let now = Date(timeIntervalSince1970: 1_774_087_200)
+        let weekAgo = now.addingTimeInterval(-3 * 86_400)
+        let older = now.addingTimeInterval(-30 * 86_400)
+        let lastYear = now.addingTimeInterval(-400 * 86_400)
+        let weekdayFormat = DateFormatter()
+        weekdayFormat.calendar = calendar
+        weekdayFormat.timeZone = calendar.timeZone
+        weekdayFormat.setLocalizedDateFormatFromTemplate("EEEE")
+        #expect(RecordingGroup.dayTitle(weekAgo, now: now, calendar: calendar) == weekdayFormat.string(from: weekAgo))
+        #expect(!RecordingGroup.dayTitle(older, now: now, calendar: calendar).contains("20"))
+        #expect(RecordingGroup.dayTitle(lastYear, now: now, calendar: calendar).contains("2025"))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HOME_SNAPSHOT_DIR"] != nil))
@@ -106,55 +142,37 @@ struct AppControlPresentationTests {
         window.contentView = controller.view
         for section in SettingsViewController.Section.allCases {
             controller.show(section: section)
-            let content = controller.view
-            content.layoutSubtreeIfNeeded()
-            content.displayIfNeeded()
-            let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-            content.cacheDisplay(in: content.bounds, to: rep)
-            let png = try #require(rep.representation(using: .png, properties: [:]))
-            try png.write(to: URL(fileURLWithPath: "\(dir)/settings-\(section.title).png"))
+            try snapshot(controller.view, to: "\(dir)/settings-\(section.title).png")
         }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["HOME_SNAPSHOT_DIR"] != nil))
-    @MainActor func homeTabSnapshots() throws {
+    @MainActor func statusItemSnapshots() throws {
         let dir = try #require(ProcessInfo.processInfo.environment["HOME_SNAPSHOT_DIR"])
         _ = NSApplication.shared
-        let error = AppError(kind: .missingPermissions, message: "Audio Capture permission is not granted")
+        let error = AppError(kind: .missingPermissions, message: "Audio Capture is off for Stenografista.")
         let decision = AutoRecordDecision(text: "mic held by Voice Memos, excluded app")
         let cases: [(String, AppState, Date?)] = [
-            ("idle", state(.idle, errors: [error], decision: decision), nil),
+            ("idle", state(.idle, decision: decision), nil),
             ("recording", state(.recording), Date().addingTimeInterval(-247)),
-            ("consent", state(.pendingConsent), nil)
+            ("consent", state(.pendingConsent), nil),
+            ("permission", state(.idle, errors: [error]), nil)
         ]
         for (name, appState, startedAt) in cases {
-            let controller = HomeViewController(actions: NoActions.shared)
-            let content = controller.view
-            controller.setRecent([
-                recording("Обзор плана на неделю", minutesAgo: 90, app: "Firefox"),
-                recording("Planning sync", minutesAgo: 60 * 26, app: "Zoom"),
-                recording(nil, minutesAgo: 60 * 50, app: nil)
-            ])
-            controller.update(presentation: AppControlPresentation(appState), errors: appState.errors, recordingStartedAt: startedAt)
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560), styleMask: [.titled], backing: .buffered, defer: false)
-            window.contentView = content
-            content.layoutSubtreeIfNeeded()
-            content.displayIfNeeded()
-            let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-            content.cacheDisplay(in: content.bounds, to: rep)
-            let png = try #require(rep.representation(using: .png, properties: [:]))
-            try png.write(to: URL(fileURLWithPath: "\(dir)/home-\(name).png"))
+            let card = StatusItemController(actions: nil)
+            card.update(state: appState, consentAppName: "Zoom", recordingStartedAt: startedAt)
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = card.view
+            try snapshot(card.view, to: "\(dir)/status-\(name).png")
         }
     }
-}
 
-private final class NoActions: HomeActions {
-    static let shared = NoActions()
-    func homeStartRecording() { /* no-op */ }
-    func homeStopRecording() { /* no-op */ }
-    func homeDiscardRecording() { /* no-op */ }
-    func homeIgnoreCall() { /* no-op */ }
-    func homeCheckForUpdates() { /* no-op */ }
-    func homeShowError(_: AppError) { /* no-op */ }
-    func homeOpenPrivacySettings() { /* no-op */ }
+    @MainActor private func snapshot(_ content: NSView, to path: String) throws {
+        content.layoutSubtreeIfNeeded()
+        content.displayIfNeeded()
+        let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: rep)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path))
+    }
 }

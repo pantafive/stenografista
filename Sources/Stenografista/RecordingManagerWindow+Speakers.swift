@@ -6,57 +6,15 @@ import FluidAudio
 extension RecordingManagerWindow {
     // MARK: - Build
 
-    func buildSpeakerBar() -> NSView {
-        let bar = NSView()
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        let summary = NSTextField(labelWithString: "Speakers")
-        summary.font = .systemFont(ofSize: 11)
-        summary.textColor = .secondaryLabelColor
-        summary.lineBreakMode = .byTruncatingTail
-        summary.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        summary.translatesAutoresizingMaskIntoConstraints = false
-        let manage = NSButton(title: "Speakers", target: self, action: #selector(toggleSpeakerSidebar))
-        manage.bezelStyle = .texturedRounded
-        manage.setButtonType(.pushOnPushOff)
-        manage.controlSize = .small
-        manage.font = .systemFont(ofSize: 11, weight: .medium)
-        manage.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: nil)
-        manage.imagePosition = .imageLeading
-        manage.setAccessibilityLabel("Speakers panel")
-        speakerSidebarToggle = manage
-        manage.translatesAutoresizingMaskIntoConstraints = false
-        bar.addSubview(summary)
-        bar.addSubview(manage)
-        NSLayoutConstraint.activate([
-            summary.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12),
-            summary.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            summary.trailingAnchor.constraint(lessThanOrEqualTo: manage.leadingAnchor, constant: -8),
-            manage.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
-            manage.centerYAnchor.constraint(equalTo: bar.centerYAnchor)
-        ])
-        speakerSummaryLabel = summary
-        speakerBarScrollView = bar
-        bar.isHidden = true
-        return bar
-    }
-
     func buildSpeakerSidebar() -> NSView {
         let panel = NSView()
         panel.translatesAutoresizingMaskIntoConstraints = false
-        let heading = NSTextField(labelWithString: "Speakers")
-        heading.font = .systemFont(ofSize: 13, weight: .semibold)
-        heading.translatesAutoresizingMaskIntoConstraints = false
-        let close = NSButton(title: "✕", target: self, action: #selector(toggleSpeakerSidebar))
-        close.bezelStyle = .inline
-        close.toolTip = "Close speakers"
-        close.setAccessibilityLabel("Close speakers")
-        close.translatesAutoresizingMaskIntoConstraints = false
         let stack = SpeakerSidebarStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 10
+        stack.spacing = 2
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 12, right: 12)
+        stack.edgeInsets = NSEdgeInsets(top: 4, left: 14, bottom: 12, right: 14)
         let scroll = NSScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
@@ -64,15 +22,9 @@ extension RecordingManagerWindow {
         scroll.autohidesScrollers = true
         scroll.drawsBackground = false
         scroll.documentView = stack
-        panel.addSubview(heading)
-        panel.addSubview(close)
         panel.addSubview(scroll)
         NSLayoutConstraint.activate([
-            heading.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
-            heading.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
-            close.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -8),
-            close.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
-            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 8),
+            scroll.topAnchor.constraint(equalTo: panel.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: panel.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: panel.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: panel.bottomAnchor),
@@ -83,7 +35,6 @@ extension RecordingManagerWindow {
         speakerSidebarView = panel
         speakerSidebarScrollView = scroll
         speakerSidebarStack = stack
-        panel.isHidden = true
         return panel
     }
 
@@ -91,9 +42,6 @@ extension RecordingManagerWindow {
         speakerLoadGeneration = UUID()
         speakerSidebarModel = nil
         speakerSidebarPath = nil
-        expandedSpeakerIDs.removeAll()
-        hostSpeakerExpanded = false
-        unrecognizedSpeakersExpanded = false
         speakerRowViews.removeAll()
         speakerSidebarStack?.arrangedSubviews.forEach { $0.removeFromSuperview() }
         updateSpeakerBarConstraints(visible: false)
@@ -291,26 +239,30 @@ extension RecordingManagerWindow {
 
     @objc func toggleSpeakerSidebar() {
         speakerSidebarOpen.toggle()
-        updateSpeakerBarConstraints(visible: speakerSidebarModel?.groups.isEmpty == false)
+        updateSpeakerBarConstraints(visible: true)
     }
 
     func showSpeakerInSidebar(label: String) {
         let label = SRTParser.normalizeSpeakerLabel(label)
-        guard let model = speakerSidebarModel else { return }
         speakerSidebarOpen = true
-        if let group = model.groups.first(where: { $0.labels.contains(label) }) {
-            if group.isHost {
-                hostSpeakerExpanded = true
-            } else if let id = group.personID {
-                expandedSpeakerIDs.insert(id)
-            } else {
-                unrecognizedSpeakersExpanded = true
-            }
-        }
-        populateSpeakerSidebar()
+        selectInspectorPane(0)
+        updateSpeakerBarConstraints(visible: true)
         speakerSidebarView?.layoutSubtreeIfNeeded()
-        if let row = speakerRowViews[label] {
-            row.scrollToVisible(row.bounds)
+        guard let row = speakerRowViews[label] else { return }
+        row.scrollToVisible(row.bounds)
+        Self.flash(row)
+    }
+
+    private static func flash(_ view: NSView) {
+        view.wantsLayer = true
+        view.layer?.cornerRadius = 8
+        view.layer?.backgroundColor = Palette.accent.withAlphaComponent(0.16).cgColor
+        let duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0.0 : 1.6
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.4) {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = duration == 0 ? 0 : 0.4
+                view.layer?.backgroundColor = NSColor.clear.cgColor
+            }
         }
     }
 
@@ -319,213 +271,224 @@ extension RecordingManagerWindow {
               let path = speakerSidebarPath else { return }
         stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         speakerRowViews.removeAll()
-        var counts: [String] = []
-        if model.recognizedCount > 0 { counts.append("\(model.recognizedCount) recognized") }
-        if model.unnamedCount > 0 {
-            counts.append("\(model.unnamedCount) unnamed voice\(model.unnamedCount == 1 ? "" : "s")")
-        }
-        if model.groups.contains(where: { $0.isHost }) { counts.append("You") }
-        speakerSummaryLabel?.stringValue = counts.joined(separator: " · ")
-        speakerSummaryLabel?.toolTip = speakerSummaryLabel?.stringValue
-        for (index, group) in model.groups.enumerated() where group.isHost || group.personID != nil {
-            let expanded = group.isHost ? hostSpeakerExpanded : group.personID.map { expandedSpeakerIDs.contains($0) } == true
-            let speech = model.speech(labels: group.labels)
-            let header = makeSpeakerGroupHeader(group: group, expanded: expanded,
-                                                duration: speech.duration, colorIndex: index)
-            addSidebarRow(header, to: stack)
-            if expanded { addSpeakerLabels(group, model: model, path: path, to: stack) }
-        }
-        if model.unnamedCount > 0 {
-            let button = SpeakerSidebarButton(title: "\(unrecognizedSpeakersExpanded ? "▾" : "▸") Unrecognized (\(model.unnamedCount) labels)",
-                                              target: self, action: #selector(toggleUnrecognizedSpeakers))
-            button.isBordered = false
-            button.alignment = .left
-            button.font = .systemFont(ofSize: 12, weight: .medium)
-            button.lineBreakMode = .byTruncatingTail
-            button.setAccessibilityExpanded(unrecognizedSpeakersExpanded)
-            addSidebarRow(button, to: stack)
-            if unrecognizedSpeakersExpanded {
-                for group in model.groups where !group.isHost && group.personID == nil {
-                    addSpeakerLabels(group, model: model, path: path, to: stack)
-                }
+        updateDetailMeta()
+        updateInfoPane()
+        let known = model.groups.enumerated().filter { $0.element.isHost || $0.element.personID != nil }
+        if !known.isEmpty {
+            addSidebarRow(Self.sectionLabel("Recognized \u{00B7} \(known.count)"), to: stack)
+            for (index, group) in known {
+                addSidebarRow(makePersonRow(group: group, model: model, path: path, colorIndex: index), to: stack)
             }
         }
-        updateSpeakerBarConstraints(visible: !model.groups.isEmpty)
+        let unnamed = model.groups.filter { !$0.isHost && $0.personID == nil }
+            .flatMap { group in group.pills.flatMap { pill in pill.transcriptLabels.map { (pill, $0) } } }
+        if !unnamed.isEmpty {
+            addSidebarRow(Self.sectionLabel("Unnamed \u{00B7} \(unnamed.count)"), to: stack)
+            for (pill, label) in unnamed {
+                addSidebarRow(makeVoiceRow(pill: pill, label: label, model: model, path: path), to: stack)
+            }
+        }
+        if model.groups.isEmpty {
+            let empty = NSTextField(wrappingLabelWithString: "No speakers yet.")
+            empty.font = .systemFont(ofSize: 12)
+            empty.textColor = .tertiaryLabelColor
+            addSidebarRow(empty, to: stack)
+        }
     }
 
-    private func makeSpeakerGroupHeader(group: SpeakerSidebar.Group, expanded: Bool,
-                                        duration: Double, colorIndex: Int) -> NSView {
-        let row = NSStackView()
-        row.orientation = .horizontal
-        row.distribution = .fill
-        row.spacing = 8
-        row.alignment = .centerY
+    private static func sectionLabel(_ text: String) -> NSView {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .tertiaryLabelColor
+        let box = NSView()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -4)
+        ])
+        return box
+    }
+
+    private func groupColor(_ group: SpeakerSidebar.Group, index: Int) -> NSColor {
+        guard group.isHost else { return DetailText.speakerColor(hex: group.pills.first?.color, index: index) }
+        return DetailText.speakerColor(hex: app?.pipeline?.speakerRegistry?.allSpeakers().first(where: \.isHost)?.color, index: 0)
+    }
+
+    private func makePersonRow(group: SpeakerSidebar.Group, model: SpeakerSidebar, path: String, colorIndex: Int) -> NSView {
         let pill = group.pills.first
         let name = pill?.displayName ?? "Person"
-        let button = SpeakerSidebarButton(title: "", target: self, action: #selector(toggleSpeakerGroup(_:)))
-        button.personID = group.personID
-        button.isHost = group.isHost
-        button.isBordered = false
-        button.alignment = .left
-        button.lineBreakMode = .byTruncatingTail
-        button.toolTip = name
-        button.setAccessibilityLabel(name)
-        button.setAccessibilityExpanded(expanded)
-        button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        button.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let color: NSColor
-        if group.isHost {
-            color = BrandColors.accent
-        } else if let hex = pill?.color, let registered = NSColor.fromHex(hex) {
-            color = registered
-        } else {
-            color = NSColor.fromHex(BrandColors.speakerPalette[colorIndex % BrandColors.speakerPalette.count]) ?? .secondaryLabelColor
+        let speech = model.speech(labels: group.labels)
+        let row = SpeakerSidebarButton(title: "", target: self, action: #selector(jumpToSpeakerSpeech(_:)))
+        row.isBordered = false
+        row.speakerLabel = speech.firstLabel ?? group.labels.first
+        row.speechStart = speech.firstStart
+        row.menu = personMenu(group: group, path: path)
+        row.toolTip = "Jump to the first line. Right-click for actions."
+        row.setAccessibilityLabel(name)
+        let avatar = AvatarView(text: String(name.prefix(1)).uppercased(), color: groupColor(group, index: colorIndex))
+        let nameLabel = NSTextField(labelWithString: name)
+        nameLabel.font = .systemFont(ofSize: 13)
+        nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var views: [NSView] = [avatar, nameLabel]
+        if let auto = pill?.autoMatch, pill?.registryId == nil {
+            let match = NSTextField(labelWithString: "\(Int((auto.confidence * 100).rounded())) %")
+            match.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+            match.textColor = .tertiaryLabelColor
+            views.append(match)
         }
-        let title = NSMutableAttributedString(string: expanded ? "▾  " : "▸  ", attributes: [
-            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor
-        ])
-        title.append(NSAttributedString(string: "●  ", attributes: [
-            .font: NSFont.systemFont(ofSize: 9), .foregroundColor: color
-        ]))
-        title.append(NSAttributedString(string: name, attributes: [
-            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor
-        ]))
-        button.attributedTitle = title
-        let time = NSTextField(labelWithString: Self.speakingDuration(duration))
-        time.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        let time = NSTextField(labelWithString: Self.speakerDuration(speech.duration))
+        time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         time.textColor = .secondaryLabelColor
         time.setContentCompressionResistancePriority(.required, for: .horizontal)
-        row.addArrangedSubview(button)
-        row.addArrangedSubview(time)
-        row.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        views += [NSView(), time]
+        let content = NSStackView(views: views)
+        content.orientation = .horizontal
+        content.spacing = 8
+        content.alignment = .centerY
+        content.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(content)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 30),
+            content.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 2),
+            content.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -2),
+            content.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        for label in group.labels { speakerRowViews[label] = row }
         return row
     }
 
-    private func addSpeakerLabels(_ group: SpeakerSidebar.Group, model: SpeakerSidebar,
-                                  path: String, to stack: NSStackView) {
-        for pill in group.pills {
-            for rawLabel in pill.transcriptLabels {
-                let rowPill = PillModel(transcriptLabels: [rawLabel], displayName: pill.displayName,
-                    isHost: pill.isHost, registryId: pill.registryId, autoMatch: pill.autoMatch,
-                    noAuto: pill.noAuto, embedding: pill.embedding, isMerged: false, color: pill.color,
-                    labelsMayMixVoices: pill.labelsMayMixVoices)
-                let row = NSStackView()
-                row.orientation = .vertical
-                row.alignment = .leading
-                row.spacing = 5
-                row.edgeInsets = NSEdgeInsets(top: 0, left: 22, bottom: 8, right: 0)
-                let header = NSStackView()
-                header.orientation = .horizontal
-                header.distribution = .fill
-                let voice = TranscriptRenderer.voiceLabel(rawLabel)
-                let label = NSTextField(labelWithString: voice)
-                label.font = .systemFont(ofSize: 11, weight: .medium)
-                label.lineBreakMode = .byTruncatingTail
-                label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-                label.setContentHuggingPriority(.defaultLow, for: .horizontal)
-                let menu = SpeakerSidebarButton(title: "…", target: self, action: #selector(speakerLabelMenuClicked(_:)))
-                menu.pill = rowPill
-                menu.mergedPath = path
-                menu.isBordered = false
-                menu.font = .systemFont(ofSize: 15, weight: .medium)
-                menu.setAccessibilityLabel("Actions for \(voice)")
-                menu.toolTip = "Actions for \(voice)"
-                menu.widthAnchor.constraint(equalToConstant: 24).isActive = true
-                header.addArrangedSubview(label)
-                header.addArrangedSubview(menu)
-                row.addArrangedSubview(header)
-                header.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -22).isActive = true
-                let speech = model.speech(labels: [rawLabel])
-                let detail = NSTextField(labelWithString: "Speaking time: \(Self.speakingDuration(speech.duration))")
-                detail.font = .systemFont(ofSize: 10)
-                detail.textColor = .secondaryLabelColor
-                detail.lineBreakMode = .byTruncatingTail
-                row.addArrangedSubview(detail)
-                detail.widthAnchor.constraint(lessThanOrEqualTo: row.widthAnchor, constant: -22).isActive = true
-                if let start = speech.firstStart {
-                    let first = SpeakerSidebarButton(title: "First speech: \(Self.speakerDuration(start))",
-                                                     target: self, action: #selector(jumpToSpeakerSpeech(_:)))
-                    first.speakerLabel = rawLabel
-                    first.speechStart = start
-                    first.isBordered = false
-                    first.alignment = .left
-                    first.font = .systemFont(ofSize: 10)
-                    first.contentTintColor = .linkColor
-                    row.addArrangedSubview(first)
-                }
-                if pill.labelsMayMixVoices {
-                    row.toolTip = "Automatic names are unavailable because speaker labels may contain more than one person's voice. "
-                        + "You can still name labels manually. These labels are not used to learn voice profiles."
-                }
-                addSidebarRow(row, to: stack)
-                speakerRowViews[rawLabel] = row
-            }
+    private func personMenu(group: SpeakerSidebar.Group, path: String) -> NSMenu {
+        let pills = group.pills.flatMap { pill in pill.transcriptLabels.map { Self.single(pill, label: $0) } }
+        guard pills.count > 1 else {
+            return pills.first.map { buildSpeakerMenu(pill: $0, mergedPath: path) } ?? NSMenu()
         }
+        let menu = NSMenu()
+        for pill in pills {
+            let item = NSMenuItem(title: DetailText.voiceLabel(pill.transcriptLabels[0]), action: nil, keyEquivalent: "")
+            item.submenu = buildSpeakerMenu(pill: pill, mergedPath: path)
+            menu.addItem(item)
+        }
+        return menu
     }
 
-    private static func speakingDuration(_ seconds: Double) -> String {
-        guard seconds > 0 else { return "—" }
-        if seconds < 1 { return "<1s" }
-        let total = Int(seconds)
-        return "\(total / 60)m \(total % 60)s"
+    private static func single(_ pill: PillModel, label: String) -> PillModel {
+        PillModel(transcriptLabels: [label], displayName: pill.displayName, isHost: pill.isHost,
+                  registryId: pill.registryId, autoMatch: pill.autoMatch, noAuto: pill.noAuto,
+                  embedding: pill.embedding, isMerged: false, color: pill.color,
+                  labelsMayMixVoices: pill.labelsMayMixVoices)
     }
 
-    @objc private func toggleUnrecognizedSpeakers() {
-        unrecognizedSpeakersExpanded.toggle()
-        populateSpeakerSidebar()
+    private func suggestion(for pill: PillModel) -> (entry: SpeakerEntry, similarity: Float)? {
+        guard pill.registryId == nil, !pill.labelsMayMixVoices, let embedding = pill.embedding,
+              let registry = app?.pipeline?.speakerRegistry else { return nil }
+        return registry.allSpeakers().compactMap { entry -> (SpeakerEntry, Float)? in
+            guard entry.label != nil, !entry.isHost, let similarity = entry.bestSimilarity(to: embedding),
+                  similarity >= 0.5 else { return nil }
+            return (entry, similarity)
+        }.max { $0.1 < $1.1 }
+    }
+
+    private func makeVoiceRow(pill: PillModel, label: String, model: SpeakerSidebar, path: String) -> NSView {
+        let rowPill = Self.single(pill, label: label)
+        let speech = model.speech(labels: [label])
+        let voice = DetailText.voiceLabel(label)
+        let number = voice.hasPrefix("Voice ") ? String(voice.dropFirst(6)) : String(voice.prefix(1))
+        let menu = buildSpeakerMenu(pill: rowPill, mergedPath: path, naming: true)
+        let row = SpeakerSidebarButton(title: "", target: self, action: #selector(jumpToSpeakerSpeech(_:)))
+        row.isBordered = false
+        row.speakerLabel = label
+        row.speechStart = speech.firstStart
+        row.menu = menu
+        row.setAccessibilityLabel(voice)
+        let avatar = AvatarView(text: number, color: DetailText.speakerColor(hex: nil, index: Int(number).map { $0 - 1 } ?? 0))
+        let title = NSTextField(labelWithString: voice)
+        title.font = .systemFont(ofSize: 13)
+        title.lineBreakMode = .byTruncatingTail
+        var lines: [NSView] = [title]
+        if let match = suggestion(for: rowPill), let name = match.entry.label {
+            let hint = NSTextField(labelWithString: "Sounds like \(name) \u{00B7} \(Int((match.similarity * 100).rounded())) %")
+            hint.font = .systemFont(ofSize: 11)
+            hint.textColor = .tertiaryLabelColor
+            hint.lineBreakMode = .byTruncatingTail
+            hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            lines.append(hint)
+        }
+        let column = NSStackView(views: lines)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 1
+        column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let time = NSTextField(labelWithString: Self.speakerDuration(speech.duration))
+        time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        time.textColor = .secondaryLabelColor
+        time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let more = CircleButton(side: 22, style: .neutral, symbolPointSize: 11, weight: .semibold)
+        more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
+        more.target = self
+        more.action = #selector(showOwnMenu(_:))
+        more.menu = menu
+        more.toolTip = "Name This Voice"
+        more.setAccessibilityLabel("Actions for \(voice)")
+        let content = NSStackView(views: [avatar, column, NSView(), time, more])
+        content.orientation = .horizontal
+        content.spacing = 8
+        content.alignment = .centerY
+        content.setCustomSpacing(6, after: time)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(content)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: lines.count > 1 ? 40 : 30),
+            content.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 2),
+            content.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -2),
+            content.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        row.hoverAccessory = more
+        row.toolTip = pill.labelsMayMixVoices
+            ? "Automatic names are unavailable because speaker labels may contain more than one person's voice. "
+            + "You can still name labels manually. These labels are not used to learn voice profiles."
+            : "Jump to the first line. Right-click to name this voice."
+        speakerRowViews[label] = row
+        return row
+    }
+
+    @objc private func showOwnMenu(_ sender: NSButton) {
+        sender.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
     }
 
     private func addSidebarRow(_ view: NSView, to stack: NSStackView) {
         view.translatesAutoresizingMaskIntoConstraints = false
         stack.addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -24).isActive = true
+        view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
     }
 
     private static func speakerDuration(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds))
-        return String(format: "%d:%02d", total / 60, total % 60)
-    }
-
-    @objc private func toggleSpeakerGroup(_ sender: SpeakerSidebarButton) {
-        if sender.isHost { hostSpeakerExpanded.toggle() } else if let id = sender.personID {
-            if expandedSpeakerIDs.contains(id) { expandedSpeakerIDs.remove(id) } else { expandedSpeakerIDs.insert(id) }
-        }
-        populateSpeakerSidebar()
+        DetailText.timeText(seconds)
     }
 
     @objc private func jumpToSpeakerSpeech(_ sender: SpeakerSidebarButton) {
-        if let start = sender.speechStart {
-            audioPlayerView.play(from: start)
-        }
-        guard let label = sender.speakerLabel,
-              let encoded = try? JSONSerialization.data(withJSONObject: [label]),
-              let json = String(data: encoded, encoding: .utf8) else { return }
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        contentWebView.evaluateJavaScript("""
-            (() => {
-                const label = \(json)[0];
-                const row = [...document.querySelectorAll('.segment[data-speaker]')]
-                    .find(element => element.dataset.speaker === label);
-                if (!row) return;
-                clearTimeout(window.speakerFocusTimer);
-                document.querySelectorAll('.segment-focus').forEach(element => element.classList.remove('segment-focus'));
-                row.scrollIntoView({behavior: \(reduceMotion ? "'instant'" : "'smooth'"), block: 'start'});
-                void row.offsetWidth;
-                row.classList.add('segment-focus');
-                window.speakerFocusTimer = setTimeout(() => row.classList.remove('segment-focus'), 2000);
-            })();
-            """, completionHandler: nil)
+        jumpToSpeaker(label: sender.speakerLabel, start: sender.speechStart)
     }
 
-    @objc private func speakerLabelMenuClicked(_ sender: SpeakerSidebarButton) {
-        guard let pill = sender.pill, let path = sender.mergedPath else { return }
-        let menu = buildSpeakerMenu(pill: pill, mergedPath: path)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height), in: sender)
+    func jumpToSpeaker(label: String?, start: TimeInterval?) {
+        if let start, audioPlayerView.isHidden == false {
+            audioPlayerView.play(from: start)
+        }
+        guard let label else { return }
+        if detailTab != 1 {
+            pendingSpeakerJump = label
+            segmentedControl.selectedSegment = 1
+            loadContentForSelectedTab()
+        } else {
+            scrollTranscript(to: label)
+        }
     }
 
     // MARK: - Menu Construction
 
-    private func buildSpeakerMenu(pill: PillModel, mergedPath: String) -> NSMenu {
+    private func buildSpeakerMenu(pill: PillModel, mergedPath: String, naming: Bool = false) -> NSMenu {
         let menu = NSMenu()
 
         if pill.isHost {
@@ -534,15 +497,24 @@ extension RecordingManagerWindow {
 
         let registry = app?.pipeline?.speakerRegistry
 
+        if naming {
+            addNewPersonItem(menu, pill: pill, mergedPath: mergedPath, title: "Name This Voice\u{2026}")
+            addAssignSubmenu(menu, pill: pill, mergedPath: mergedPath, registry: registry, title: "Someone Else")
+            menu.addItem(.separator())
+        }
         addMenuHeader(menu, pill: pill)
         addAutoMatchItems(menu, pill: pill, mergedPath: mergedPath)
         addAllowAutoItem(menu, pill: pill, mergedPath: mergedPath)
         addMergeInfoItems(menu, pill: pill, mergedPath: mergedPath)
         addSuggestedMatches(menu, pill: pill, mergedPath: mergedPath, registry: registry)
         addNearDuplicateSuggestions(menu, pill: pill, registry: registry)
-        addAssignSubmenu(menu, pill: pill, mergedPath: mergedPath, registry: registry)
+        if !naming {
+            addAssignSubmenu(menu, pill: pill, mergedPath: mergedPath, registry: registry)
+        }
         addAssignAsHostItem(menu, pill: pill, mergedPath: mergedPath)
-        addNewPersonItem(menu, pill: pill, mergedPath: mergedPath)
+        if !naming {
+            addNewPersonItem(menu, pill: pill, mergedPath: mergedPath)
+        }
         addRemoveAssignmentItems(menu, pill: pill, mergedPath: mergedPath)
 
         return menu
@@ -561,7 +533,7 @@ extension RecordingManagerWindow {
     }
 
     @objc func renameHost(_: NSMenuItem) {
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = "Rename Host"
         alert.informativeText = "Enter your name:"
         alert.addButton(withTitle: "OK")
@@ -726,7 +698,9 @@ extension RecordingManagerWindow {
         }
     }
 
-    private func addAssignSubmenu(_ menu: NSMenu, pill: PillModel, mergedPath: String, registry: SpeakerRegistering?) {
+    private func addAssignSubmenu(
+        _ menu: NSMenu, pill: PillModel, mergedPath: String, registry: SpeakerRegistering?, title: String = "Assign to\u{2026}"
+    ) {
         let assignSubmenu = NSMenu()
         if let registry {
             // filtered to only entries where label != nil
@@ -754,7 +728,7 @@ extension RecordingManagerWindow {
                 }
             }
         }
-        let assignItem = NSMenuItem(title: "Assign to…", action: nil, keyEquivalent: "")
+        let assignItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         assignItem.submenu = assignSubmenu
         menu.addItem(assignItem)
     }
@@ -771,8 +745,8 @@ extension RecordingManagerWindow {
         menu.addItem(hostItem)
     }
 
-    private func addNewPersonItem(_ menu: NSMenu, pill: PillModel, mergedPath: String) {
-        let newItem = NSMenuItem(title: "New person…", action: #selector(newPerson(_:)), keyEquivalent: "")
+    private func addNewPersonItem(_ menu: NSMenu, pill: PillModel, mergedPath: String, title: String = "New person\u{2026}") {
+        let newItem = NSMenuItem(title: title, action: #selector(newPerson(_:)), keyEquivalent: "")
         newItem.target = self
         newItem.representedObject = SpeakerAction(
             transcriptLabel: pill.transcriptLabels.first ?? "",
@@ -827,7 +801,7 @@ extension RecordingManagerWindow {
         let mergedPath = action.mergedPath
         let srtPath = PathUtils.transcriptPath(for: mergedPath)
 
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = "Assign as Host?"
         let speakerName = Summarizer.humanReadableLabel(labels.first ?? "")
         alert.informativeText = "This will relabel \(speakerName) as Host in the transcript and regenerate the summary."
@@ -944,7 +918,7 @@ extension RecordingManagerWindow {
     @objc func newPerson(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? SpeakerAction else { return }
 
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = "New Person"
         alert.informativeText = "Enter the person's name:"
         alert.addButton(withTitle: "OK")
@@ -985,7 +959,7 @@ extension RecordingManagerWindow {
         let sourceName = registry.speaker(byId: sourceId)?.label ?? "Unnamed"
         let targetName = registry.speaker(byId: targetId)?.label ?? "Unnamed"
 
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = "Merge \(sourceName) into \(targetName)?"
         alert.informativeText = "This combines their voice profiles and updates all recordings."
         alert.addButton(withTitle: "Merge")
@@ -1085,21 +1059,18 @@ extension RecordingManagerWindow {
 
     // MARK: - Constraint Management
 
-    func updateSpeakerBarConstraints(visible: Bool) {
-        let visible = visible && segmentedControl?.selectedSegment == 1
-        speakerBarScrollView?.isHidden = !visible
-        contentWebViewTopToSegmented?.isActive = false
-        contentWebViewTopToSpeakerBar?.isActive = false
-        contentWebViewTopToSegmented?.isActive = !visible
-        contentWebViewTopToSpeakerBar?.isActive = visible
-        let open = visible && speakerSidebarOpen
-        speakerSidebarToggle?.state = open ? .on : .off
-        speakerSidebarToggle?.toolTip = open ? "Hide speakers panel" : "Show speakers panel"
-        speakerSidebarView?.isHidden = !open
-        contentTrailingToSidebar?.isActive = false
-        contentTrailingToDetail?.isActive = !open
-        contentTrailingToSidebar?.isActive = open
-        speakerBarScrollView?.superview?.layoutSubtreeIfNeeded()
+    func updateSpeakerBarConstraints(visible _: Bool) {
+        guard let inspector = inspectorItem else { return }
+        let collapsed = !(speakerSidebarOpen && currentTab.showsMediaDetail)
+        if inspector.isCollapsed != collapsed {
+            let listWidth = librarySplit?.splitViewItems.first?.viewController.view.frame.width
+            inspector.isCollapsed = collapsed
+            if let listWidth, let split = librarySplit?.splitView {
+                split.layoutSubtreeIfNeeded()
+                split.setPosition(listWidth, ofDividerAt: 0)
+            }
+        }
+        updateStatusLayout()
     }
 }
 
@@ -1160,7 +1131,117 @@ private final class SpeakerSidebarButton: NSButton {
     var isHost = false
     var pill: RecordingManagerWindow.PillModel?
     var mergedPath: String?
-    var personID: UUID?
     var speakerLabel: String?
     var speechStart: TimeInterval?
+    var hoverAccessory: NSView? {
+        didSet {
+            hoverAccessory?.isHidden = true
+            updateTrackingAreas()
+        }
+    }
+
+    private var hoverArea: NSTrackingArea?
+    private var isHovered = false
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        hoverArea = nil
+        guard hoverAccessory != nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with _: NSEvent) {
+        setHovered(true)
+    }
+
+    override func mouseExited(with _: NSEvent) {
+        setHovered(false)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if isHovered { setHovered(true) }
+    }
+
+    private func setHovered(_ hovered: Bool) {
+        isHovered = hovered
+        hoverAccessory?.isHidden = !hovered
+        wantsLayer = true
+        layer?.cornerRadius = 6
+        layer?.cornerCurve = .continuous
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = hovered ? Palette.fill.cgColor : NSColor.clear.cgColor
+        }
+    }
+}
+
+final class AvatarView: NSView {
+    private let label = NSTextField(labelWithString: "")
+    private let color: NSColor
+    var ring = false {
+        didSet { needsDisplay = true }
+    }
+
+    init(text: String, color: NSColor, size: CGFloat = 22) {
+        self.color = color
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = size / 2
+        label.stringValue = text
+        label.font = .systemFont(ofSize: size * 0.48, weight: .semibold)
+        label.textColor = .white
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: size),
+            heightAnchor.constraint(equalToConstant: size),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("AvatarView is built in code only")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = color.cgColor
+        layer?.borderWidth = ring ? 2 : 0
+        layer?.borderColor = NSColor.white.cgColor
+        let rgb = color.usingColorSpace(.sRGB)
+        let luminance = 0.299 * (rgb?.redComponent ?? 0) + 0.587 * (rgb?.greenComponent ?? 0) + 0.114 * (rgb?.blueComponent ?? 0)
+        label.textColor = luminance > 0.72 ? NSColor.black.withAlphaComponent(0.7) : .white
+    }
+}
+
+final class GroupBoxView: NSView {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.cornerCurve = .continuous
+        layer?.borderWidth = 1
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("GroupBoxView is built in code only")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = Palette.group.cgColor
+            layer?.borderColor = Palette.separator.cgColor
+        }
+    }
 }

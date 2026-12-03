@@ -59,6 +59,7 @@ extension RecordingManagerWindow: NSTextFieldDelegate {
     func enterTitleEditMode() {
         isEditingTitle = true
         preTitleEditValue = headerLabel.stringValue
+        if let item = selectedItem, item.title == nil, item.importedFilename == nil { headerLabel.stringValue = "" }
         headerClickGesture.isEnabled = false
         headerLabel.isEditable = true
         headerLabel.isBordered = true
@@ -138,17 +139,5 @@ extension RecordingManagerWindow: NSTextFieldDelegate {
                 self.updateRegenerateButtonVisibility()
             }
         }
-    }
-
-    func tableRowForMergedPath(_ mergedPath: String) -> Int? {
-        var row = 0
-        for section in cachedSections {
-            row += 1
-            for item in section.items {
-                if item.mergedPath == mergedPath { return row }
-                row += 1
-            }
-        }
-        return nil
     }
 }

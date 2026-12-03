@@ -196,11 +196,21 @@ public enum RecordingGroup {
         case .today: return "Today"
         case .yesterday: return "Yesterday"
         case .date(let d):
-            let fmt = DateFormatter()
-            fmt.dateStyle = .medium
-            fmt.timeStyle = .none
-            return fmt.string(from: d)
+            return Self.dayTitle(d, now: Date())
         }
+    }
+
+    static func dayTitle(_ day: Date, now: Date, calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: day), to: calendar.startOfDay(for: now)).day ?? 0
+        let template: String
+        if days >= 0, days < 7 {
+            template = "EEEE"
+        } else if calendar.isDate(day, equalTo: now, toGranularity: .year) {
+            template = "dMMMM"
+        } else {
+            template = "dMMMMyyyy"
+        }
+        return DayFormatters.shared.string(from: day, template: template, calendar: calendar)
     }
 }
 
@@ -211,5 +221,26 @@ extension RecordingItem {
         if cal.isDateInYesterday(timestamp) { return .yesterday }
         let startOfDay = cal.startOfDay(for: timestamp)
         return .date(startOfDay)
+    }
+}
+
+private final class DayFormatters: @unchecked Sendable {
+    static let shared = DayFormatters()
+
+    private let lock = NSLock()
+    private var formatters: [String: DateFormatter] = [:]
+
+    func string(from date: Date, template: String, calendar: Calendar) -> String {
+        let key = [template, calendar.identifier.debugDescription, calendar.timeZone.identifier,
+                   calendar.locale?.identifier ?? Locale.current.identifier].joined(separator: "|")
+        lock.lock()
+        defer { lock.unlock() }
+        if let formatter = formatters[key] { return formatter.string(from: date) }
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        formatters[key] = formatter
+        return formatter.string(from: date)
     }
 }

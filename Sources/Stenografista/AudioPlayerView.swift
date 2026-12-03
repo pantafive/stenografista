@@ -8,15 +8,35 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
     private var updateTimer: Timer?
     private var filePath: String?
 
-    private let playPauseButton = NSButton()
+    private let playPauseButton = CircleButton(side: 34, style: .accent, symbolPointSize: 13)
     private let currentTimeLabel = NSTextField(labelWithString: "0:00")
     private let seekSlider = NSSlider()
     private let durationLabel = NSTextField(labelWithString: "0:00")
 
     private var isSeeking = false
+    private var resumeAfterSeek = false
+    private var pendingTime: TimeInterval = 0
+    private var knownDuration: TimeInterval?
+
+    var onVisibilityChange: ((Bool) -> Void)?
+    var onTimeChange: ((TimeInterval) -> Void)?
+
+    var isPlaying: Bool { player?.isPlaying ?? false }
+    var currentTime: TimeInterval { player?.currentTime ?? pendingTime }
+
+    override public var isHidden: Bool {
+        didSet { if isHidden != oldValue { onVisibilityChange?(!isHidden) } }
+    }
+
+    override public var wantsUpdateLayer: Bool { true }
+
+    override public func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    }
 
     override public init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        wantsLayer = true
         setupViews()
     }
 
@@ -26,27 +46,24 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
     }
 
     private func setupViews() {
-        wantsLayer = true
+        let content = NSView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        installBackground(around: content)
 
-        let playImage = NSImage(
-            systemSymbolName: "play.fill",
-            accessibilityDescription: "Play"
-        )
-        playPauseButton.image = playImage
-        playPauseButton.bezelStyle = .inline
-        playPauseButton.isBordered = false
-        playPauseButton.imagePosition = .imageOnly
         playPauseButton.target = self
         playPauseButton.action = #selector(togglePlayPause)
-        playPauseButton.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(playPauseButton)
+        content.addSubview(playPauseButton)
 
-        currentTimeLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        currentTimeLabel.textColor = .secondaryLabelColor
-        currentTimeLabel.alignment = .right
-        currentTimeLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(currentTimeLabel)
+        for label in [currentTimeLabel, durationLabel] {
+            label.font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            label.textColor = .secondaryLabelColor
+            label.setContentHuggingPriority(.required, for: .horizontal)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(label)
+        }
 
+        seekSlider.controlSize = .small
+        seekSlider.trackFillColor = Palette.accent
         seekSlider.minValue = 0
         seekSlider.maxValue = 1
         seekSlider.doubleValue = 0
@@ -54,31 +71,45 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
         seekSlider.target = self
         seekSlider.action = #selector(sliderChanged(_:))
         seekSlider.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(seekSlider)
-
-        durationLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        durationLabel.textColor = .secondaryLabelColor
-        durationLabel.alignment = .left
-        durationLabel.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(durationLabel)
+        content.addSubview(seekSlider)
 
         NSLayoutConstraint.activate([
-            playPauseButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            playPauseButton.centerYAnchor.constraint(equalTo: centerYAnchor),
-            playPauseButton.widthAnchor.constraint(equalToConstant: 24),
-            playPauseButton.heightAnchor.constraint(equalToConstant: 24),
+            playPauseButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            playPauseButton.centerYAnchor.constraint(equalTo: content.centerYAnchor),
 
-            currentTimeLabel.leadingAnchor.constraint(equalTo: playPauseButton.trailingAnchor, constant: 6),
-            currentTimeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            currentTimeLabel.widthAnchor.constraint(equalToConstant: 48),
+            currentTimeLabel.leadingAnchor.constraint(equalTo: playPauseButton.trailingAnchor, constant: 12),
+            currentTimeLabel.centerYAnchor.constraint(equalTo: content.centerYAnchor),
 
-            seekSlider.leadingAnchor.constraint(equalTo: currentTimeLabel.trailingAnchor, constant: 4),
-            seekSlider.centerYAnchor.constraint(equalTo: centerYAnchor),
-            seekSlider.trailingAnchor.constraint(equalTo: durationLabel.leadingAnchor, constant: -4),
+            seekSlider.leadingAnchor.constraint(equalTo: currentTimeLabel.trailingAnchor, constant: 12),
+            seekSlider.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            seekSlider.trailingAnchor.constraint(equalTo: durationLabel.leadingAnchor, constant: -12),
 
-            durationLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            durationLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            durationLabel.widthAnchor.constraint(equalToConstant: 48)
+            durationLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            durationLabel.centerYAnchor.constraint(equalTo: content.centerYAnchor)
+        ])
+    }
+
+    private func installBackground(around content: NSView) {
+        let background = content
+        let hairline = NSBox()
+        hairline.boxType = .custom
+        hairline.borderWidth = 0
+        hairline.fillColor = Palette.separator
+        hairline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hairline)
+        NSLayoutConstraint.activate([
+            hairline.topAnchor.constraint(equalTo: topAnchor),
+            hairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            hairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            hairline.heightAnchor.constraint(equalToConstant: 1)
+        ])
+        background.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(background)
+        NSLayoutConstraint.activate([
+            background.topAnchor.constraint(equalTo: topAnchor),
+            background.leadingAnchor.constraint(equalTo: leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: trailingAnchor),
+            background.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
     }
 
@@ -88,6 +119,7 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
     func setFile(path: String, duration: TimeInterval?) {
         stop()
         filePath = path
+        knownDuration = duration
         currentTimeLabel.stringValue = "0:00"
         seekSlider.doubleValue = 0
         durationLabel.stringValue = duration.map { Self.formatTime($0) } ?? "—"
@@ -103,6 +135,7 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
             let duration = d.flatMap { $0.seconds.isFinite ? $0.seconds : nil }
             await MainActor.run {
                 guard self.filePath == path else { return }
+                self.knownDuration = duration
                 self.durationLabel.stringValue = duration.map { Self.formatTime($0) } ?? "—"
             }
         }
@@ -123,6 +156,7 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
         player?.stop()
         player = nil
         filePath = nil
+        pendingTime = 0
         isSeeking = false
         seekSlider.doubleValue = 0
         currentTimeLabel.stringValue = "0:00"
@@ -134,7 +168,19 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
             pause()
             return
         }
-        play(from: player?.currentTime ?? 0)
+        play(from: currentTime)
+    }
+
+    func seek(to time: TimeInterval) {
+        let duration = player?.duration ?? knownDuration
+        let target = max(0, duration.map { min(time, $0) } ?? time)
+        if let player {
+            player.currentTime = target
+        } else {
+            pendingTime = target
+        }
+        if let duration, duration > 0 { seekSlider.doubleValue = target / duration }
+        currentTimeLabel.stringValue = Self.formatTime(target)
     }
 
     func play(from time: TimeInterval) {
@@ -177,25 +223,28 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
     }
 
     @objc private func sliderChanged(_ sender: NSSlider) {
-        guard let player else { return }
-        let event = NSApp.currentEvent
-        let isMouseUp = event?.type == .leftMouseUp
+        guard let duration = player?.duration ?? knownDuration, duration > 0 else { return }
+        let isMouseUp = NSApp.currentEvent?.type == .leftMouseUp
 
         if !isSeeking {
             isSeeking = true
-            player.pause()
+            resumeAfterSeek = player?.isPlaying ?? false
+            player?.pause()
         }
 
-        let targetTime = sender.doubleValue * player.duration
+        let targetTime = sender.doubleValue * duration
         currentTimeLabel.stringValue = Self.formatTime(targetTime)
+        onTimeChange?(targetTime)
 
-        if isMouseUp {
+        guard isMouseUp else { return }
+        isSeeking = false
+        if let player {
             player.currentTime = targetTime
-            player.play()
-            startTimer()
-            isSeeking = false
-            updatePlayPauseIcon()
+            if resumeAfterSeek, player.play() { startTimer() } else { stopTimer() }
+        } else {
+            pendingTime = targetTime
         }
+        updatePlayPauseIcon()
     }
 
     private func startTimer() {
@@ -216,6 +265,7 @@ public final class AudioPlayerView: NSView, AVAudioPlayerDelegate {
         let fraction = player.duration > 0 ? player.currentTime / player.duration : 0
         seekSlider.doubleValue = fraction
         currentTimeLabel.stringValue = Self.formatTime(player.currentTime)
+        onTimeChange?(player.currentTime)
     }
 
     private func updatePlayPauseIcon() {
