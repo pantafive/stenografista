@@ -15,38 +15,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      code: ${{ steps.filter.outputs.code }}
+  check:
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: filter
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            echo code=true >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          FILES=$(git diff --name-only "$BASE...$GITHUB_SHA")
-          echo "$FILES"
-          # Markdown, LICENSE and the bundle images are not code; any other file is.
-          if printf '%s' "$FILES" | grep -qvE '(\.md$|^LICENSE$|^Resources/[^/]+\.(png|icns)$)'; then
-            echo code=true >> "$GITHUB_OUTPUT"
-          else
-            echo code=false >> "$GITHUB_OUTPUT"
-          fi
 
-  lint:
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/pre-commit
@@ -58,19 +35,31 @@ jobs:
           echo "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0  $RUNNER_TEMP/swiftlint.zip" | shasum -a 256 -c
           unzip -q "$RUNNER_TEMP/swiftlint.zip" -d "$RUNNER_TEMP/swiftlint"
           echo "$RUNNER_TEMP/swiftlint" >> "$GITHUB_PATH"
-      - run: pipx run --spec pre-commit==4.5.1 pre-commit run --all-files --show-diff-on-failure
+      - name: Lint
+        run: pipx run --spec pre-commit==4.5.1 pre-commit run --all-files --show-diff-on-failure
 
-  test:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - name: Changed files
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo code=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FILES=$(git diff --name-only --no-renames "$BASE...$GITHUB_SHA")
+          echo "$FILES"
+          # Markdown, LICENSE and the bundle images are not code; any other file is.
+          if printf '%s' "$FILES" | grep -qvE '(\.md$|^LICENSE$|^Resources/[^/]+\.(png|icns)$)'; then
+            echo code=true >> "$GITHUB_OUTPUT"
+          else
+            echo "Only docs changed: skipping the build and tests"
+            echo code=false >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Toolchain
         id: toolchain
+        if: steps.changes.outputs.code == 'true'
         run: |
           xcodebuild -version
           swift --version
@@ -78,11 +67,13 @@ jobs:
           echo "xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: spm
+        if: steps.changes.outputs.code == 'true'
         with:
           path: .build
           key: spm-${{ runner.os }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
       # An exact hit already holds the checkouts pinned by Package.resolved.
-      - if: steps.spm.outputs.cache-hit != 'true'
+      - if: steps.changes.outputs.code == 'true' && steps.spm.outputs.cache-hit != 'true'
         run: swift package resolve
-      - run: make test
+      - if: steps.changes.outputs.code == 'true'
+        run: make test
