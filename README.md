@@ -76,7 +76,7 @@ Requires macOS 14.2 or later on Apple Silicon. On first run macOS asks for Micro
 
 ## Privacy
 
-Recording, transcription, speaker recognition and summarization run on your Mac. The network is used only for model downloads on first use and update checks. There is no account and no telemetry.
+Recording, transcription, speaker recognition and summarization run on your Mac. The network is used only for model downloads on first use and update checks. There is no account and no telemetry. An AI agent you connect through MCP may send what it reads to its own AI provider.
 
 ## Build from source
 

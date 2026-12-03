@@ -10,7 +10,7 @@ if CommandLine.arguments.dropFirst().first == "--render-shots" {
         exit(2)
     }
     let application = NSApplication.shared
-    application.setActivationPolicy(.accessory)
+    application.setActivationPolicy(.prohibited)
     Task { @MainActor in
         do {
             try await WebsiteShots.render(demo: CommandLine.arguments[2], output: CommandLine.arguments[3],
@@ -18,6 +18,20 @@ if CommandLine.arguments.dropFirst().first == "--render-shots" {
             exit(0)
         } catch {
             fputs("Screenshot generation failed: \(error)\n", stderr)
+            exit(1)
+        }
+    }
+    application.run()
+}
+if CommandLine.arguments.dropFirst().first == "--time-tabs", CommandLine.arguments.count == 3 {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.prohibited)
+    Task { @MainActor in
+        do {
+            print(try await TabSwitchTiming.run(library: CommandLine.arguments[2]))
+            exit(0)
+        } catch {
+            fputs("Timing failed: \(error)\n", stderr)
             exit(1)
         }
     }
@@ -224,13 +238,19 @@ app.runFirstSystemAudioTestIfNeeded()
 fputs("Waiting for microphone activation...\n", stderr)
 
 class AppTerminationDelegate: NSObject, NSApplicationDelegate {
+    private var openedFiles = false
+
     func applicationDidFinishLaunching(_: Notification) {
         let event = NSAppleEventManager.shared().currentAppleEvent
         let launchedAtLogin = event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
-        if !launchedAtLogin {
+        if !launchedAtLogin, !openedFiles {
             statusBarController.showHomeWindow()
         }
+    }
+
+    func application(_: NSApplication, open urls: [URL]) {
+        openedFiles = statusBarController.importOpenedFiles(urls) || openedFiles
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool {

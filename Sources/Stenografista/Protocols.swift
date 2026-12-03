@@ -20,6 +20,9 @@ public struct AppState {
     public let retryCountdownText: String?
     public let memoryDeferredCount: Int
     public let lastDecision: AutoRecordDecision?
+    public var recordingAppName: String?
+    public var isHoldingAfterMicRelease = false
+    public var processingPath: String?
 }
 
 // MARK: - Recording Session Factory

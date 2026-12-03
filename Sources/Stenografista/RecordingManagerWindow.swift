@@ -1,21 +1,33 @@
 import AppKit
+import AVFoundation
 import FluidAudio
-import WebKit
 
 // MARK: - RecordingManagerWindow
 
 public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDelegate {
-    public enum Tab: Int {
-        case home, recordings, files, persons, settings
+    public enum Tab: Int, CaseIterable {
+        case recordings, imported, people
 
-        var showsMediaDetail: Bool { self == .recordings || self == .files }
+        var showsMediaDetail: Bool { self == .recordings || self == .imported }
+
+        var title: String {
+            switch self {
+            case .recordings: return "Recordings"
+            case .imported: return "Imported"
+            case .people: return "People"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .recordings: return "waveform"
+            case .imported: return "tray.and.arrow.down"
+            case .people: return "person.2"
+            }
+        }
     }
 
-    var currentTab: Tab {
-        toolbarSegmented.flatMap { Tab(rawValue: $0.selectedSegment) } ?? initialTab
-    }
-
-    private var initialTab = Tab.home
+    private(set) var currentTab = Tab.recordings
     private var renderedTab: Tab?
     private var searchByTab: [Tab: String] = [:]
     private var selectionByTab: [Tab: String] = [:]
@@ -25,9 +37,21 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     private var mediaPathToOpen: String?
     private var mediaBytes: (recordings: Int64, files: Int64) = (0, 0)
     var isReloadingMediaList = false
-    var home: HomeViewController?
+    var callStatus: StatusItemController?
     var settings: SettingsViewController?
-    private var browserViews: [NSView] = []
+    var settingsWindow: NSWindow?
+    var capturesSheets = false
+    var personInitials: [UUID: String] = [:]
+    var personIndex: PersonIndex?
+    var personIndexGeneration = UUID()
+    var capturedSheet: NSWindow?
+    private var aboutWindow: NSWindow?
+    private var aboutController: AboutViewController?
+    var librarySplit: NSSplitViewController?
+    let navigationControl = NSSegmentedControl(labels: Tab.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let countLabel = NSTextField(labelWithString: "")
+    private var detailFrameObserver: NSObjectProtocol?
+    var detailToolbarItems: [NSToolbarItem] = []
 
     // MARK: - Properties
 
@@ -36,17 +60,12 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var keyMonitor: Any?
 
     // swiftlint:disable implicitly_unwrapped_optional
-    // Outlet-style: assigned once in buildSplitView() before any other method reads them.
+    // Outlet-style: assigned once in buildSplitViewController() before any other method reads them.
     var tableView: NSTableView!
     var searchField: NSSearchField!
 
     var headerLabel: NSTextField!
     var durationLabel: NSTextField!
-    var badgeContainer: NSStackView!
-    var m4aBadge: NSTextField!
-    var transcriptBadge: NSTextField!
-    var summaryBadge: NSTextField!
-    var sourceAppBadge: NSTextField!
 
     var titleSaveWorkItem: DispatchWorkItem?
     var titleApplyButton: NSButton!
@@ -58,40 +77,49 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var isEditingTitle = false
     var preTitleEditValue: String = ""
     var segmentedControl: NSSegmentedControl!
-    var contentWebView: WKWebView!
-    var windowStatusLabel: NSTextField?
-    var isImportingMedia = false {
-        didSet { home?.isImportingMedia = isImportingMedia }
-    }
+    var contentScrollView: NSScrollView!
+    var contentTextView: DetailTextView!
+    var isImportingMedia = false
 
     var audioPlayerView: AudioPlayerView!
+    var transcriptFollower: TranscriptFollower?
+    lazy var settingsButton: NSButton = {
+        let symbol = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular))
+        let button = NSButton(image: symbol ?? NSImage(), target: self, action: #selector(openSettingsFromToolbar))
+        button.isBordered = false
+        button.toolTip = "Settings (\u{2318},)"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 30),
+            button.heightAnchor.constraint(equalToConstant: 30)
+        ])
+        return button
+    }()
 
     // swiftlint:enable implicitly_unwrapped_optional
 
-    var speakerBarScrollView: NSView?
-    var speakerSummaryLabel: NSTextField?
-    var speakerSidebarToggle: NSButton?
+    var recordingHeaderView: NSView?
     var speakerSidebarView: NSView?
     var speakerSidebarScrollView: NSScrollView?
     var speakerSidebarStack: NSStackView?
-    var contentTrailingToSidebar: NSLayoutConstraint?
-    var contentTrailingToDetail: NSLayoutConstraint?
     var speakerSidebarOpen = false
     var speakerSidebarModel: SpeakerSidebar?
     var speakerSidebarPath: String?
     var speakerLoadGeneration = UUID()
-    var expandedSpeakerIDs: Set<UUID> = []
-    var hostSpeakerExpanded = false
-    var unrecognizedSpeakersExpanded = false
+    var pendingSpeakerJump: String?
+    var contentAnchors: [String: NSRange] = [:]
+    var inspectorItem: NSSplitViewItem?
+    var inspectorTabs: NSSegmentedControl?
+    var infoPaneView: NSView?
+    var infoStack: NSStackView?
+    var importDockView: NSView?
+    var listAboveDock: NSLayoutConstraint?
+    var listAboveBottom: NSLayoutConstraint?
     var speakerRowViews: [String: NSView] = [:]
-    var contentWebViewTopToSpeakerBar: NSLayoutConstraint?
-    var contentWebViewTopToSegmented: NSLayoutConstraint?
 
     var recordingsScrollView: NSScrollView?
 
-    var filteredPersonIds: Set<UUID> = []
-
-    var toolbarSegmented: NSSegmentedControl?
     // swiftlint:disable implicitly_unwrapped_optional
     // Outlet-style: assigned once in buildRightPanel() before any other method reads them.
     var recordingDetailContainer: NSView!
@@ -99,36 +127,33 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     // swiftlint:enable implicitly_unwrapped_optional
     var personsScrollView: NSScrollView?
     var personsTableView: NSTableView?
-    var personFilterField: NSSearchField?
-    var personMergeButton: NSButton?
+    var personDetailView: PersonDetailView?
+    var personScanGeneration = UUID()
     var personEntries: [SpeakerEntry] = []
     var personRows: [PersonRow] = []
     var unnamedExpanded = false
-    var colorPickerPopover: NSPopover?
-    var colorPickerEntryId: UUID?
 
     enum PersonRow {
+        case section(String)
         case host(SpeakerEntry)
         case named(SpeakerEntry)
         case unnamedHeader(count: Int)
         case unnamed(SpeakerEntry)
     }
 
-    var resummarizePopover: NSPopover?
-    var popoverModelPopup: NSPopUpButton?
-    var popoverLanguagePopup: NSPopUpButton?
-    var retranscribePopover: NSPopover?
-    var retranscribeModelPopup: NSPopUpButton?
-    var retranscribeLanguagePopup: NSPopUpButton?
+    var rerunModelPopup: NSPopUpButton?
+    var rerunLanguagePopup: NSPopUpButton?
 
-    var allItems: [RecordingItem] = [] {
-        didSet { home?.setRecent(Array(allItems.prefix(HomeViewController.recentCount))) }
-    }
+    var allItems: [RecordingItem] = []
     var filteredItems: [RecordingItem] = []
     var cachedSections: [(header: String, items: [RecordingItem])] = []
+    var cachedRows: [RowContent] = []
+    var importingFileName: String?
     var selectedItem: RecordingItem?
 
     private var pendingDurationUpdates: [(mergedPath: String, duration: TimeInterval)] = []
+    private var knownDurations: [String: TimeInterval] = [:]
+    private var durationsLoading: Set<String> = []
     private var durationFlushTimer: Timer?
 
     private var pipelineObserver: NSObjectProtocol?
@@ -136,11 +161,9 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     private var speakerRegistryObserver: NSObjectProtocol?
     private var pendingStatusRefresh: DispatchWorkItem?
     private var pendingRowRefresh: DispatchWorkItem?
-    private var lastPipelineProcessingThis: Bool = false
+    var lastPipelineProcessingThis: Bool = false
 
     private var lastPipelineQueuedThis: Bool = false
-
-    var badgeActiveStates: (m4a: Bool, transcript: Bool, summary: Bool, sourceApp: Bool) = (false, false, false, false)
 
     var cachedConfig: Config
 
@@ -177,78 +200,42 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     func buildWindow(tab: Tab?, present: Bool) {
         let win = HideOnCloseWindow(
             contentRect: NSRect(origin: .zero, size: Metrics.windowDefault),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         win.title = "Stenografista"
-        initialTab = tab ?? .home
+        currentTab = tab ?? .recordings
         win.isReleasedWhenClosed = false
         win.delegate = self
+
+        win.titleVisibility = .hidden
+        win.titlebarAppearsTransparent = true
+        win.backgroundColor = Palette.window
+        win.contentViewController = buildSplitViewController()
+        win.setContentSize(Metrics.windowDefault)
         win.minSize = Metrics.windowMin
         win.center()
 
-        let splitView = buildSplitView()
-
-        let container = NSView()
-        container.autoresizingMask = [.width, .height]
-        container.addSubview(splitView)
-
-        let footerSep = NSBox()
-        footerSep.boxType = .separator
-        footerSep.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(footerSep)
-
-        let statusLabel = NSTextField(labelWithString: "")
-        statusLabel.font = NSFont.systemFont(ofSize: 11)
-        statusLabel.textColor = .tertiaryLabelColor
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(statusLabel)
-        windowStatusLabel = statusLabel
-
-        splitView.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            splitView.topAnchor.constraint(equalTo: container.topAnchor),
-            splitView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            splitView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            splitView.bottomAnchor.constraint(equalTo: footerSep.topAnchor),
-
-            footerSep.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            footerSep.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-
-            statusLabel.topAnchor.constraint(equalTo: footerSep.bottomAnchor, constant: 4),
-            statusLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            statusLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
-            statusLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -4)
-        ])
-
-        browserViews = [splitView, footerSep, statusLabel]
-        for page in [home?.view, settings?.view].compactMap({ $0 }) {
-            page.translatesAutoresizingMaskIntoConstraints = false
-            page.isHidden = true
-            container.addSubview(page)
-            NSLayoutConstraint.activate([
-                page.topAnchor.constraint(equalTo: container.topAnchor),
-                page.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                page.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                page.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-            ])
+        callStatus?.titleForPath = { [weak self] path in
+            guard let item = self?.allItems.first(where: { $0.mergedPath == path }) else { return nil }
+            return item.title ?? item.importedFilename
         }
-        home?.onOpenRecording = { [weak self] path in self?.openRecording(path) }
-        home?.onImportMedia = { [weak self] in self?.importMediaFromToolbar() }
 
-        win.contentView = container
-
-        let toolbar = NSToolbar(identifier: "RecordingsToolbar")
+        let toolbar = NSToolbar(identifier: "LibraryToolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         win.toolbar = toolbar
-        win.toolbarStyle = .unifiedCompact
-        toolbar.centeredItemIdentifiers = [Self.viewModeID]
+        win.toolbarStyle = .unified
 
         self.window = win
+        win.contentView?.layoutSubtreeIfNeeded()
+        librarySplit?.splitView.setPosition(Metrics.listWidth, ofDividerAt: 0)
+        navigationControl.selectedSegment = currentTab.rawValue
         topLevelModeChanged()
+        updateStatusLayout()
+        reloadPersons()
         if present {
             win.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -363,17 +350,18 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         let rename = NSMenuItem(title: "Rename\u{2026}", action: #selector(contextRename), keyEquivalent: "\r")
         rename.keyEquivalentModifierMask = []
         menu.addItem(rename)
+        menu.addItem(NSMenuItem(title: "Show Info", action: #selector(contextShowInfo), keyEquivalent: ""))
         menu.addItem(revealFileMenuItem())
 
         menu.addItem(.separator())
 
-        menu.addItem(NSMenuItem(title: "Re-summarize\u{2026}", action: #selector(contextResummarize), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Summarize Again\u{2026}", action: #selector(contextResummarize), keyEquivalent: ""))
 
         let cancelProcessing = NSMenuItem(title: "Cancel", action: #selector(contextCancelProcessing), keyEquivalent: "")
         cancelProcessing.isHidden = true
         menu.addItem(cancelProcessing)
 
-        menu.addItem(NSMenuItem(title: "Re-transcribe\u{2026}", action: #selector(contextRetranscribe), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Transcribe Again\u{2026}", action: #selector(contextRetranscribe), keyEquivalent: ""))
 
         let debugItem = NSMenuItem(title: "Debug", action: nil, keyEquivalent: "")
         let debugMenu = NSMenu()
@@ -385,26 +373,22 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         menu.addItem(.separator())
 
         let deleteAudio = NSMenuItem(title: "Delete Audio\u{2026}", action: #selector(contextDeleteAudio), keyEquivalent: "")
-        deleteAudio.attributedTitle = NSAttributedString(
-            string: "Delete Audio\u{2026}",
-            attributes: [.foregroundColor: NSColor.systemRed]
-        )
         menu.addItem(deleteAudio)
 
         menu.addItem(.separator())
 
         let deleteRec = NSMenuItem(title: "Delete Recording\u{2026}", action: #selector(contextDeleteRecording), keyEquivalent: "\u{8}")
         deleteRec.keyEquivalentModifierMask = .command
-        deleteRec.attributedTitle = NSAttributedString(
-            string: "Delete Recording\u{2026}",
-            attributes: [.foregroundColor: NSColor.systemRed]
-        )
         menu.addItem(deleteRec)
 
         return menu
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === personsTableView?.menu {
+            fillPersonActionsMenu(menu)
+            return
+        }
         if let reveal = menu.items.first(where: { $0.action == #selector(revealFile(_:)) }) {
             let item = menu === durationLabel?.menu ? selectedItem : contextMenuItem()
             let source = item?.importedPath.flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
@@ -451,17 +435,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     }
 
     private func contextMenuItem() -> RecordingItem? {
-        let row = tableView.clickedRow
-        guard row >= 0 else { return nil }
-        var currentRow = 0
-        for section in cachedSections {
-            currentRow += 1
-            for item in section.items {
-                if currentRow == row { return item }
-                currentRow += 1
-            }
-        }
-        return nil
+        item(atRow: tableView.clickedRow)
     }
 
     @objc private func contextRename(_ _: Any?) {
@@ -471,6 +445,13 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
             enterTitleEditMode()
         }
+    }
+
+    @objc private func contextShowInfo(_ _: Any?) {
+        guard let item = contextMenuItem() else { return }
+        tableView.selectRowIndexes(IndexSet(integer: tableView.clickedRow), byExtendingSelection: false)
+        updateSelection(itemIndex: filteredItems.firstIndex(where: { $0.mergedPath == item.mergedPath }) ?? 0)
+        showInfo(nil)
     }
 
     @objc private func contextResummarize(_ _: Any?) {
@@ -525,31 +506,54 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     // MARK: - NSToolbarDelegate
 
-    private static let viewModeID = NSToolbarItem.Identifier("ViewMode")
-    private static let importID = NSToolbarItem.Identifier("Import")
+    private static let navigationID = NSToolbarItem.Identifier("Navigation")
+    private static let statusID = NSToolbarItem.Identifier("Status")
+    private static let listSeparatorID = NSToolbarItem.Identifier("ListSeparator")
+    private static let settingsID = NSToolbarItem.Identifier("Settings")
+    private static let detailTabsID = NSToolbarItem.Identifier("DetailTabs")
+    private static let shareID = NSToolbarItem.Identifier("Share")
+    private static let inspectorID = NSToolbarItem.Identifier("Inspector")
 
     // MARK: - Build UI
 
-    private func buildSplitView() -> NSSplitView {
-        let splitView = NSSplitView()
+    private func buildSplitViewController() -> NSSplitViewController {
+        let split = NSSplitViewController()
+        let splitView = LibrarySplitView()
         splitView.isVertical = true
         splitView.dividerStyle = .thin
-        splitView.autoresizingMask = [.width, .height]
+        split.splitView = splitView
+        navigationControl.target = self
+        navigationControl.action = #selector(navigationChanged(_:))
+        navigationControl.setAccessibilityLabel("Library")
 
-        let leftPanel = buildLeftPanel()
-        let rightPanel = buildRightPanel()
+        let listVC = NSViewController()
+        listVC.view = buildLeftPanel()
+        let listItem = NSSplitViewItem(viewController: listVC)
+        listItem.minimumThickness = Metrics.listMinWidth
+        listItem.maximumThickness = 720
+        listItem.holdingPriority = NSLayoutConstraint.Priority(260)
 
-        splitView.addArrangedSubview(leftPanel)
-        splitView.addArrangedSubview(rightPanel)
-        splitView.setHoldingPriority(.defaultLow + 1, forSubviewAt: 0)
-        splitView.delegate = self
+        let detailVC = NSViewController()
+        detailVC.view = buildRightPanel()
+        detailVC.view.postsFrameChangedNotifications = true
+        detailFrameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification, object: detailVC.view, queue: .main
+        ) { [weak self] _ in self?.updateStatusLayout() }
+        let detailItem = NSSplitViewItem(viewController: detailVC)
+        detailItem.minimumThickness = 380
 
-        DispatchQueue.main.async {
-            let width = splitView.bounds.width
-            splitView.setPosition(round(width / 3), ofDividerAt: 0)
-        }
+        let inspectorVC = NSViewController()
+        inspectorVC.view = buildInspectorPanel()
+        let inspector = NSSplitViewItem(inspectorWithViewController: inspectorVC)
+        inspector.minimumThickness = Metrics.inspectorWidth
+        inspector.maximumThickness = 340
+        inspector.canCollapse = true
+        inspector.isCollapsed = true
+        inspectorItem = inspector
 
-        return splitView
+        split.splitViewItems = [listItem, detailItem, inspector]
+        librarySplit = split
+        return split
     }
 
     // MARK: - Left Panel
@@ -559,7 +563,8 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         container.translatesAutoresizingMaskIntoConstraints = false
 
         searchField = NSSearchField()
-        searchField.placeholderString = "Search transcripts\u{2026}"
+        searchField.placeholderString = "Search"
+        searchField.controlSize = .large
         searchField.translatesAutoresizingMaskIntoConstraints = false
         searchField.target = self
         searchField.action = #selector(searchChanged)
@@ -567,23 +572,21 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         (searchField.cell as? NSSearchFieldCell)?.sendsWholeSearchString = true
         container.addSubview(searchField)
 
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(separator)
-
         let recScrollView = NSScrollView()
         recScrollView.translatesAutoresizingMaskIntoConstraints = false
         recScrollView.hasVerticalScroller = true
+        recScrollView.autohidesScrollers = true
         recScrollView.borderType = .noBorder
         recScrollView.drawsBackground = false
 
         tableView = NSTableView()
+        tableView.style = .plain
         tableView.backgroundColor = .clear
         tableView.headerView = nil
         tableView.rowHeight = Metrics.rowItem
+        tableView.intercellSpacing = NSSize(width: 0, height: 2)
         tableView.selectionHighlightStyle = .regular
-        tableView.intercellSpacing = NSSize(width: 0, height: 0)
+        tableView.floatsGroupRows = false
         tableView.gridStyleMask = []
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("recording"))
@@ -595,200 +598,57 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         tableView.registerForDraggedTypes([.fileURL])
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
 
+        countLabel.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        countLabel.textColor = .secondaryLabelColor
+        countLabel.lineBreakMode = .byTruncatingTail
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(countLabel)
+
         recScrollView.documentView = tableView
         container.addSubview(recScrollView)
         recordingsScrollView = recScrollView
+        let peopleScroll = buildPeopleList()
+        peopleScroll.isHidden = true
+        container.addSubview(peopleScroll)
+        let dock = buildImportDock()
+        dock.isHidden = true
+        container.addSubview(dock)
+        importDockView = dock
+        let aboveDock = recScrollView.bottomAnchor.constraint(equalTo: dock.topAnchor, constant: -Spacing.medium)
+        let aboveBottom = recScrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        listAboveDock = aboveDock
+        listAboveBottom = aboveBottom
 
         NSLayoutConstraint.activate([
-            searchField.topAnchor.constraint(equalTo: container.topAnchor, constant: Spacing.medium),
+            searchField.topAnchor.constraint(equalTo: container.safeAreaLayoutGuide.topAnchor),
             searchField.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Spacing.medium),
             searchField.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Spacing.medium),
 
-            separator.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: Spacing.small),
-            separator.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1),
+            countLabel.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: Spacing.small),
+            countLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -20),
 
-            recScrollView.topAnchor.constraint(equalTo: separator.bottomAnchor),
+            recScrollView.topAnchor.constraint(equalTo: countLabel.bottomAnchor, constant: 2),
             recScrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             recScrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            recScrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+            aboveBottom,
+            dock.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Spacing.medium),
+            dock.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Spacing.medium),
+            dock.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Spacing.medium),
+
+            peopleScroll.topAnchor.constraint(equalTo: recScrollView.topAnchor),
+            peopleScroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            peopleScroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            peopleScroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
         ])
 
         return container
     }
 
-    func reloadPersons() {
-        guard let registry = app?.pipeline?.speakerRegistry else { return }
-        let all = registry.allSpeakers()
-        personEntries = all
-        let liveIds = Set(all.map(\.id))
-        if !filteredPersonIds.isSubset(of: liveIds) {
-            filteredPersonIds.formIntersection(liveIds)
-            applyFilter()
-        }
-        let query = personFilterField?.stringValue ?? ""
-        let hostName = app?.config.hostName ?? "You"
-
-        var rows: [PersonRow] = []
-
-        for entry in all where entry.isHost && PersonList.matches(name: hostName, query: query) {
-            rows.append(.host(entry))
-        }
-
-        let named = all.filter { !$0.isHost && $0.label != nil && PersonList.matches(name: $0.label, query: query) }
-            .sorted { ($0.label ?? "") < ($1.label ?? "") }
-        for entry in named {
-            rows.append(.named(entry))
-        }
-
-        let unnamed = all.filter { !$0.isHost && $0.label == nil && PersonList.matches(name: nil, query: query) }
-            .sorted { $0.lastUpdated > $1.lastUpdated }
-        if !unnamed.isEmpty {
-            rows.append(.unnamedHeader(count: unnamed.count))
-            if unnamedExpanded {
-                for entry in unnamed {
-                    rows.append(.unnamed(entry))
-                }
-            }
-        }
-
-        personRows = rows
-        personsTableView?.reloadData()
-        updatePersonMergeButton()
-    }
-
-    @objc func toggleUnnamedExpanded() {
-        unnamedExpanded.toggle()
-        reloadPersons()
-    }
-
-    @objc private func deletePersonClicked(_: NSMenuItem) {
-        guard let table = personsTableView else { return }
-        let row = table.clickedRow
-        guard row >= 0, row < personRows.count else { return }
-
-        let entry: SpeakerEntry
-        switch personRows[row] {
-        case .host: return
-        case .named(let e), .unnamed(let e): entry = e
-        case .unnamedHeader: return
-        }
-
-        let alert = NSAlert()
-        alert.messageText = "Delete \(entry.label ?? "speaker")?"
-        alert.informativeText = "This cannot be undone. Existing transcripts will not be affected."
-        alert.addButton(withTitle: "Delete")
-        alert.addButton(withTitle: "Cancel")
-        alert.alertStyle = .warning
-
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        app?.pipeline?.speakerRegistry?.removeSpeaker(id: entry.id)
-    }
-
-    @objc private func mergePersonClicked(_: NSMenuItem) {
-        guard let table = personsTableView else { return }
-        let row = table.clickedRow
-        guard row >= 0, row < personRows.count else { return }
-
-        let sourceEntry: SpeakerEntry
-        switch personRows[row] {
-        case .host, .unnamedHeader: return
-        case .named(let e), .unnamed(let e): sourceEntry = e
-        }
-
-        guard let registry = app?.pipeline?.speakerRegistry else { return }
-
-        let sourceCentroid = sourceEntry.centroid
-        let candidates: [(entry: SpeakerEntry, sim: Float)] = registry.allSpeakers()
-            .compactMap { other -> (entry: SpeakerEntry, sim: Float)? in
-                guard other.id != sourceEntry.id, !other.isHost else { return nil }
-                guard let sim = other.bestSimilarity(to: sourceCentroid) else { return nil }
-                return (entry: other, sim: sim)
-            }
-            .sorted { $0.sim > $1.sim }
-
-        guard !candidates.isEmpty else {
-            let alert = NSAlert()
-            alert.messageText = "No other speakers"
-            alert.informativeText = "There are no other speakers to merge with."
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
-            return
-        }
-
-        let alert = NSAlert()
-        let sourceName = sourceEntry.label ?? "Unnamed speaker"
-        alert.messageText = "Merge \(sourceName) into\u{2026}"
-        alert.informativeText = "Select the speaker to merge into. Their voice profiles will be combined and all recordings updated."
-        alert.addButton(withTitle: "Merge")
-        alert.addButton(withTitle: "Cancel")
-
-        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
-        for candidate in candidates {
-            let name = candidate.entry.label ?? "Unnamed"
-            let pct = Int(candidate.sim * 100)
-            let item = NSMenuItem(title: "\(name) (\(pct)% similar)", action: nil, keyEquivalent: "")
-            item.representedObject = candidate.entry.id
-            popup.menu?.addItem(item)
-        }
-        alert.accessoryView = popup
-
-        guard alert.runModal() == .alertFirstButtonReturn,
-              let selectedId = popup.selectedItem?.representedObject as? UUID,
-              let candidate = candidates.first(where: { $0.entry.id == selectedId }) else { return }
-        let targetEntry = candidate.entry
-        let pct = Int(candidate.sim * 100)
-
-        let confirm = NSAlert()
-        let targetName = targetEntry.label ?? "Unnamed"
-        confirm.messageText = "Merge \(sourceName) into \(targetName)?"
-        confirm.informativeText = "These speakers are \(pct)% similar. This combines their voice profiles and updates all recordings."
-        confirm.addButton(withTitle: "Merge")
-        confirm.addButton(withTitle: "Cancel")
-        confirm.alertStyle = .warning
-
-        guard confirm.runModal() == .alertFirstButtonReturn else { return }
-
-        mergePersons([sourceEntry.id], into: targetEntry.id)
-    }
-
-    func mergePersons(_ sourceIds: [UUID], into targetId: UUID) {
-        let outputDir = app?.config.resolvedOutputDirectory ?? ""
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let registry = self?.app?.pipeline?.speakerRegistry else { return }
-            for sourceId in sourceIds {
-                registry.mergeSpeakers(from: sourceId, into: targetId)
-                SpeakerRegistry.rewriteMetaFiles(replacing: sourceId, with: targetId, in: outputDir)
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate()
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-                self.applyFilter()
-            }
-        }
-    }
-
-    // MARK: - Person Filter (multi-select checkboxes)
-
-    func togglePersonFilter(id: UUID) {
-        if filteredPersonIds.contains(id) {
-            filteredPersonIds.remove(id)
-        } else {
-            filteredPersonIds.insert(id)
-        }
-        applyFilter()
-        personsTableView?.reloadData()
-        updatePersonMergeButton()
-    }
-
     // MARK: - Right Panel
 
     private func buildRightPanel() -> NSView {
-        let container = AppearanceAwareView()
-        container.onAppearanceChange = { [weak self] in self?.reapplyBadgeColors() }
+        let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
         let detailContainer = NSView()
@@ -797,76 +657,73 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         recordingDetailContainer = detailContainer
 
         let headerArea = buildRightHeader()
+        recordingHeaderView = headerArea
         detailContainer.addSubview(headerArea)
 
-        audioPlayerView = AudioPlayerView()
-        audioPlayerView.translatesAutoresizingMaskIntoConstraints = false
-        audioPlayerView.isHidden = true
-        detailContainer.addSubview(audioPlayerView)
-
         segmentedControl = NSSegmentedControl(
-            labels: ["Summary", "Transcript", "Meta"],
+            labels: ["Summary", "Transcript"],
             trackingMode: .selectOne,
             target: self,
             action: #selector(tabChanged)
         )
         segmentedControl.selectedSegment = 0
-        segmentedControl.translatesAutoresizingMaskIntoConstraints = false
-        detailContainer.addSubview(segmentedControl)
+        segmentedControl.setAccessibilityLabel("Content")
 
-        let speakerBar = buildSpeakerBar()
-        detailContainer.addSubview(speakerBar)
+        let scroll = FollowScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 16, right: 0)
+        let textView = DetailTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        textView.isEditable = false
+        textView.isSelectable = true
+        textView.isRichText = true
+        textView.drawsBackground = false
+        textView.textContainerInset = NSSize(width: 36, height: 4)
+        textView.textContainer?.lineFragmentPadding = 0
+        textView.textContainer?.widthTracksTextView = false
+        textView.isHorizontallyResizable = false
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
+        textView.delegate = self
+        textView.setAccessibilityLabel("Recording content")
+        scroll.documentView = textView
+        contentScrollView = scroll
+        contentTextView = textView
+        detailContainer.addSubview(scroll)
 
-        let webConfig = WKWebViewConfiguration()
-        webConfig.suppressesIncrementalRendering = true
-        contentWebView = WKWebView(frame: .zero, configuration: webConfig)
-        contentWebView.translatesAutoresizingMaskIntoConstraints = false
-        contentWebView.setValue(false, forKey: "drawsBackground")
-        contentWebView.navigationDelegate = self
-        detailContainer.addSubview(contentWebView)
+        audioPlayerView = AudioPlayerView()
+        audioPlayerView.translatesAutoresizingMaskIntoConstraints = false
+        audioPlayerView.isHidden = true
+        detailContainer.addSubview(audioPlayerView)
+        transcriptFollower = TranscriptFollower(textView: textView, scrollView: scroll, player: audioPlayerView)
 
-        let speakerSidebar = buildSpeakerSidebar()
-        detailContainer.addSubview(speakerSidebar)
-        let sidebarWidth = speakerSidebar.widthAnchor.constraint(equalToConstant: 300)
-        sidebarWidth.priority = .defaultHigh
-        contentTrailingToSidebar = contentWebView.trailingAnchor.constraint(equalTo: speakerSidebar.leadingAnchor)
-        contentTrailingToDetail = contentWebView.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor)
-        contentTrailingToDetail?.isActive = true
+        let scrollAboveContainer = scroll.bottomAnchor.constraint(equalTo: detailContainer.bottomAnchor)
+        let scrollAbovePlayer = scroll.bottomAnchor.constraint(equalTo: audioPlayerView.topAnchor)
+        audioPlayerView.onVisibilityChange = { [weak self] visible in
+            scrollAboveContainer.isActive = !visible
+            scrollAbovePlayer.isActive = visible
+            self?.transcriptFollower?.refresh()
+        }
         NSLayoutConstraint.activate([
-            sidebarWidth,
-            speakerSidebar.widthAnchor.constraint(lessThanOrEqualTo: detailContainer.widthAnchor, multiplier: 0.48),
-            speakerSidebar.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
-            speakerSidebar.topAnchor.constraint(equalTo: contentWebView.topAnchor),
-            speakerSidebar.bottomAnchor.constraint(equalTo: detailContainer.bottomAnchor)
-        ])
-
-        let topToSpeakerBar = contentWebView.topAnchor.constraint(equalTo: speakerBar.bottomAnchor, constant: 6)
-        let topToSegmented = contentWebView.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 8)
-        topToSpeakerBar.isActive = false
-        topToSegmented.isActive = true
-        contentWebViewTopToSpeakerBar = topToSpeakerBar
-        contentWebViewTopToSegmented = topToSegmented
-
-        NSLayoutConstraint.activate([
-            headerArea.topAnchor.constraint(equalTo: detailContainer.topAnchor),
+            headerArea.topAnchor.constraint(equalTo: detailContainer.safeAreaLayoutGuide.topAnchor),
             headerArea.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
             headerArea.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
 
-            audioPlayerView.topAnchor.constraint(equalTo: headerArea.bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: headerArea.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
+            scrollAboveContainer,
+
             audioPlayerView.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
             audioPlayerView.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
-            audioPlayerView.heightAnchor.constraint(equalToConstant: 36),
-
-            segmentedControl.topAnchor.constraint(equalTo: audioPlayerView.bottomAnchor, constant: 8),
-            segmentedControl.centerXAnchor.constraint(equalTo: detailContainer.centerXAnchor),
-
-            speakerBar.topAnchor.constraint(equalTo: segmentedControl.bottomAnchor, constant: 6),
-            speakerBar.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
-            speakerBar.trailingAnchor.constraint(equalTo: detailContainer.trailingAnchor),
-            speakerBar.heightAnchor.constraint(equalToConstant: 28),
-
-            contentWebView.leadingAnchor.constraint(equalTo: detailContainer.leadingAnchor),
-            contentWebView.bottomAnchor.constraint(equalTo: detailContainer.bottomAnchor)
+            audioPlayerView.heightAnchor.constraint(equalToConstant: 52),
+            audioPlayerView.bottomAnchor.constraint(equalTo: detailContainer.bottomAnchor)
         ])
 
         let persContainer = buildPersonsPanel()
@@ -889,78 +746,82 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         return container
     }
 
-    private func buildPersonsPanel() -> NSView {
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-
-        let persScrollView = NSScrollView()
-        persScrollView.translatesAutoresizingMaskIntoConstraints = false
-        persScrollView.hasVerticalScroller = true
-        persScrollView.borderType = .noBorder
-        persScrollView.drawsBackground = false
-
-        let persTable = NSTableView()
-        persTable.backgroundColor = .clear
-        persTable.headerView = nil
-        persTable.rowHeight = Metrics.personRow
-        persTable.selectionHighlightStyle = .regular
-        persTable.intercellSpacing = NSSize(width: 0, height: 0)
-        persTable.gridStyleMask = []
-        persTable.dataSource = self
-        persTable.delegate = self
-
-        let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("person"))
-        col.width = 400
-        persTable.addTableColumn(col)
-
-        let contextMenu = NSMenu()
-        let mergeItem = NSMenuItem(title: "Merge with\u{2026}", action: #selector(mergePersonClicked(_:)), keyEquivalent: "")
-        mergeItem.target = self
-        contextMenu.addItem(mergeItem)
-        let deleteItem = NSMenuItem(title: "Delete", action: #selector(deletePersonClicked(_:)), keyEquivalent: "")
-        deleteItem.target = self
-        contextMenu.addItem(deleteItem)
-        persTable.menu = contextMenu
-
-        persScrollView.documentView = persTable
-        container.addSubview(persScrollView)
-        self.personsScrollView = persScrollView
-        self.personsTableView = persTable
-
-        let bar = buildPersonsBar()
-        container.addSubview(bar)
-
-        NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: container.topAnchor),
-            bar.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            persScrollView.topAnchor.constraint(equalTo: bar.bottomAnchor),
-            persScrollView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            persScrollView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            persScrollView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
-
-        return container
-    }
-
     func select(_ tab: Tab) {
-        toolbarSegmented?.selectedSegment = tab.rawValue
+        currentTab = tab
+        navigationControl.selectedSegment = tab.rawValue
         topLevelModeChanged()
     }
 
+    @objc private func navigationChanged(_ sender: NSSegmentedControl) {
+        guard let tab = Tab(rawValue: sender.selectedSegment) else { return }
+        select(tab)
+    }
+
+    func updateStatusLayout() {
+        guard let view = callStatus?.view else { return }
+        view.hostWindow = window
+        view.companions = [settingsButton]
+        view.scheduleFit()
+    }
+
     public func showSettings(section: SettingsViewController.Section? = nil) {
-        show(tab: .settings)
-        settings?.show(section: section)
+        guard let win = prepareSettings(section: section) else { return }
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func prepareSettings(section: SettingsViewController.Section?) -> NSWindow? {
+        guard let settings else { return nil }
+        let win = settingsWindow ?? makeSettingsWindow(settings)
+        settingsWindow = win
+        settings.show(section: section)
+        return win
+    }
+
+    private func makeSettingsWindow(_ settings: SettingsViewController) -> NSWindow {
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 680, height: 420),
+            styleMask: [.titled, .closable, .miniaturizable],
+            backing: .buffered,
+            defer: false
+        )
+        win.isReleasedWhenClosed = false
+        settings.attach(to: win)
+        win.center()
+        return win
+    }
+
+    public func showAbout() {
+        let win = aboutWindow ?? makeAboutWindow()
+        aboutWindow = win
+        win.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func makeAboutWindow() -> NSWindow {
+        let about = AboutViewController()
+        aboutController = about
+        let win = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 560),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        win.title = "About Stenografista"
+        win.isReleasedWhenClosed = false
+        win.contentView = about.view
+        win.center()
+        return win
     }
 
     func openRecording(_ mergedPath: String) {
         guard let item = allItems.first(where: { $0.mergedPath == mergedPath }) else { return }
-        select(item.isImported ? .files : .recordings)
+        select(item.isImported ? .imported : .recordings)
         mediaPathToOpen = mergedPath
         applyFilter()
     }
 
-    @objc private func topLevelModeChanged() {
+    private func topLevelModeChanged() {
         let tab = currentTab
         guard renderedTab != tab else { return }
         if let previous = renderedTab {
@@ -972,26 +833,27 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         renderedTab = tab
         filterGeneration = UUID()
         mediaPathToOpen = nil
-        let isBrowser = tab.showsMediaDetail || tab == .persons
-        home?.view.isHidden = tab != .home
-        settings?.view.isHidden = tab != .settings
-        browserViews.forEach { $0.isHidden = !isBrowser }
-        guard isBrowser else {
-            audioPlayerView?.pause()
-            if tab == .settings { settings?.show() }
-            return
-        }
+        window?.title = tab.title
+        updateDetailToolbar()
 
-        let isPersons = tab == .persons
+        updateSpeakerBarConstraints(visible: true)
+        let showsDock = tab == .imported
+        importDockView?.isHidden = !showsDock
+        listAboveBottom?.isActive = !showsDock
+        listAboveDock?.isActive = showsDock
+        let isPersons = tab == .people
         recordingDetailContainer.isHidden = isPersons
         personsContainer.isHidden = !isPersons
+        recordingsScrollView?.isHidden = isPersons
+        personsScrollView?.isHidden = !isPersons
         searchField.stringValue = searchByTab[tab] ?? ""
-        searchField.placeholderString = tab == .files ? "Search files…" : "Search transcripts…"
 
         if isPersons {
             reloadPersons()
         }
-        displayMediaList([], selectedPath: nil)
+        if !searchField.stringValue.trimmingCharacters(in: .whitespaces).isEmpty {
+            displayMediaList([], selectedPath: nil)
+        }
         applyFilter()
     }
 
@@ -1001,7 +863,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         headerLabel = NSTextField()
         headerLabel.stringValue = "No recording selected"
-        headerLabel.font = NSFont.systemFont(ofSize: 14, weight: .semibold)
+        headerLabel.font = NSFont.systemFont(ofSize: 24, weight: .bold)
         headerLabel.textColor = .labelColor
         headerLabel.placeholderString = "Untitled Recording"
         headerLabel.isBordered = false
@@ -1010,6 +872,8 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         headerLabel.focusRingType = .none
         headerLabel.isEditable = false
         headerLabel.isSelectable = true
+        headerLabel.lineBreakMode = .byTruncatingTail
+        headerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         headerLabel.delegate = self
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         headerClickGesture = NSClickGestureRecognizer(target: self, action: #selector(headerLabelClicked(_:)))
@@ -1046,9 +910,10 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         header.addSubview(processSkipButton)
 
         durationLabel = NSTextField(labelWithString: "")
-        durationLabel.font = NSFont.systemFont(ofSize: 12)
+        durationLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         durationLabel.textColor = .secondaryLabelColor
         durationLabel.lineBreakMode = .byTruncatingTail
+        durationLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let fileMenu = NSMenu()
         fileMenu.delegate = self
         fileMenu.addItem(revealFileMenuItem())
@@ -1056,30 +921,9 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         durationLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(durationLabel)
 
-        badgeContainer = NSStackView()
-        badgeContainer.orientation = .horizontal
-        badgeContainer.spacing = 6
-        badgeContainer.translatesAutoresizingMaskIntoConstraints = false
-
-        m4aBadge = makeBadgeLabel("M4A")
-        transcriptBadge = makeBadgeLabel("Transcript")
-        summaryBadge = makeBadgeLabel("Summary")
-        sourceAppBadge = makeBadgeLabel("")
-        sourceAppBadge.isHidden = true
-        badgeContainer.addArrangedSubview(m4aBadge)
-        badgeContainer.addArrangedSubview(transcriptBadge)
-        badgeContainer.addArrangedSubview(summaryBadge)
-        badgeContainer.addArrangedSubview(sourceAppBadge)
-        header.addSubview(badgeContainer)
-
-        let separator = NSBox()
-        separator.boxType = .separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(separator)
-
         NSLayoutConstraint.activate([
             headerLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 12),
-            headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
+            headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 34),
             headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleApplyButton.leadingAnchor, constant: -8),
             headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleRegenerateButton.leadingAnchor, constant: -8),
             headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: processSkipButton.leadingAnchor, constant: -8),
@@ -1088,27 +932,18 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             titleApplyButton.trailingAnchor.constraint(equalTo: titleResetButton.leadingAnchor, constant: -4),
 
             titleResetButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            titleResetButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
+            titleResetButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -24),
 
             titleRegenerateButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
             titleRegenerateButton.trailingAnchor.constraint(equalTo: processSkipButton.leadingAnchor, constant: -6),
 
             processSkipButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            processSkipButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -16),
-            processSkipButton.heightAnchor.constraint(equalToConstant: 24),
+            processSkipButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -24),
 
-            durationLabel.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 2),
-            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -16),
-            durationLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
-
-            badgeContainer.topAnchor.constraint(equalTo: durationLabel.bottomAnchor, constant: 6),
-            badgeContainer.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 16),
-
-            separator.topAnchor.constraint(equalTo: badgeContainer.bottomAnchor, constant: 10),
-            separator.leadingAnchor.constraint(equalTo: header.leadingAnchor),
-            separator.trailingAnchor.constraint(equalTo: header.trailingAnchor),
-            separator.bottomAnchor.constraint(equalTo: header.bottomAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1)
+            durationLabel.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 4),
+            durationLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 36),
+            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -24),
+            durationLabel.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -22)
         ])
 
         return header
@@ -1116,21 +951,6 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     private func setProcessButtonTitle(_ text: String) {
         processSkipButton.title = text
-    }
-
-    private func makeBadgeLabel(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: text)
-        label.font = NSFont.systemFont(ofSize: 10, weight: .medium)
-        label.textColor = .tertiaryLabelColor
-        label.wantsLayer = true
-        label.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
-        label.layer?.cornerRadius = 4
-        label.sizeToFit()
-        var frame = label.frame
-        frame.size.width += 10
-        frame.size.height = 18
-        label.frame = frame
-        return label
     }
 
     // MARK: - Data Loading
@@ -1182,7 +1002,11 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.scanGeneration == generation else { return }
                 self.mediaBytes = bytes
+                for index in items.indices where items[index].duration == nil {
+                    items[index].duration = self.knownDurations[items[index].mergedPath]
+                }
                 self.allItems = items
+                self.loadMissingDurations(items)
                 if let id = self.recordingIDToOpen,
                    let item = items.first(where: { $0.timestampString == id }) {
                     self.recordingIDToOpen = nil
@@ -1196,35 +1020,25 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     private func applyFilter() {
         let tab = currentTab
-        guard tab.showsMediaDetail || tab == .persons else { return }
+        guard tab.showsMediaDetail else { return }
         let generation = UUID()
         filterGeneration = generation
         let openingPath = mediaPathToOpen
-        let candidates = tab == .persons ? allItems : allItems.filter { $0.isImported == (tab == .files) }
+        let candidates = allItems.filter { $0.isImported == (tab == .imported) }
         let query = searchField.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
-        let personIds = tab == .files ? [] : filteredPersonIds
-
-        if query.isEmpty, personIds.isEmpty {
+        if query.isEmpty {
             displayMediaList(candidates, selectedPath: openingPath ?? selectionByTab[tab])
             mediaPathToOpen = nil
             return
         }
 
-        let registry = app?.pipeline?.speakerRegistry
-        let hostId = registry?.allSpeakers().first(where: \.isHost)?.id
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let results = Self.filterItems(
-                candidates, text: query.isEmpty ? nil : query, personIds: personIds, hostId: hostId, registry: registry
-            )
+            let results = Self.filterItems(candidates, text: query)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.filterGeneration == generation else { return }
                 self.mediaPathToOpen = nil
                 if let openingPath, !results.contains(where: { $0.mergedPath == openingPath }) {
                     self.searchField.stringValue = ""
-                    if tab != .files {
-                        self.filteredPersonIds = []
-                        self.personsTableView?.reloadData()
-                    }
                     self.displayMediaList(candidates, selectedPath: openingPath)
                     return
                 }
@@ -1260,32 +1074,10 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         updateFooter()
     }
 
-    private static func filterItems(
-        _ items: [RecordingItem], text: String?, personIds: Set<UUID>, hostId: UUID?,
-        registry: SpeakerRegistering? = nil
-    ) -> [RecordingItem] {
+    private static func filterItems(_ items: [RecordingItem], text lower: String) -> [RecordingItem] {
         let dateFormatter = DateFormatter()
         dateFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return items.filter { item in
-            if !personIds.isEmpty {
-                let metaPath = PathUtils.metaPath(for: item.mergedPath)
-                guard let meta = RecordingMetadataStore.load(from: metaPath),
-                      let speakers = meta.speakers else { return false }
-                var ids = Set(speakers.values.compactMap(\.registryId))
-                if let hostId, speakers["You"] != nil {
-                    ids.insert(hostId)
-                }
-                if personIds.isDisjoint(with: ids), meta.allowsAutomaticNames, let registry {
-                    for (label, sm) in speakers where label != "You" && !sm.noAuto {
-                        if let id = sm.registryId, registry.speaker(byId: id) != nil { continue }
-                        guard let emb = sm.embedding,
-                              let match = registry.matchSpeaker(embedding: emb) else { continue }
-                        ids.insert(match.entry.id)
-                    }
-                }
-                guard !personIds.isDisjoint(with: ids) else { return false }
-            }
-            guard let lower = text else { return true }
             if dateFormatter.string(from: item.timestamp).contains(lower) { return true }
             if let title = item.title, title.lowercased().contains(lower) { return true }
             if let filename = item.importedFilename, filename.lowercased().contains(lower) { return true }
@@ -1324,17 +1116,18 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     private func showEmptyState() {
         if isEditingTitle { exitTitleEditMode() }
-        if currentTab == .files {
+        if currentTab == .imported {
             headerLabel.stringValue = filteredItems.isEmpty ? "No files found" : "No file selected"
         } else {
             headerLabel.stringValue = filteredItems.isEmpty ? "No recordings found" : "No recording selected"
         }
         durationLabel.stringValue = ""
-        setBadgesActive(m4a: false, transcript: false, summary: false)
-        sourceAppBadge.isHidden = true
+        durationLabel.toolTip = nil
         audioPlayerView.stop()
         audioPlayerView.isHidden = true
-        contentWebView.loadHTMLString("", baseURL: nil)
+        setContent(DetailContent(text: NSAttributedString()))
+        updateDetailToolbar()
+        updateInfoPane()
         updateProcessButton()
     }
 
@@ -1377,39 +1170,58 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     }
 
     private func detailString(for item: RecordingItem) -> String {
-        var parts: [String] = []
-        if let name = item.importedFilename, let title = item.title, name != title { parts.append(name) }
-        if item.title != nil || item.importedFilename != nil {
-            let label = item.dateSource == .file ? "File created" : "File date"
-            parts.append("\(label): \(item.fullDateTimeString)")
+        Self.metaLine(for: item, participants: speakerSidebarPath == item.mergedPath ? participantNames() : [])
+    }
+
+    static func metaLine(for item: RecordingItem, participants: [String]) -> String {
+        let date = DateFormatter()
+        date.dateStyle = .full
+        date.timeStyle = .short
+        var parts = [date.string(from: item.timestamp)]
+        if let duration = item.durationString { parts.append(duration) }
+        if item.isImported {
+            if let name = item.importedFilename, name != item.title { parts.append(name) }
+        } else if let app = item.sourceAppName {
+            parts.append(app)
         }
-        parts.append(item.durationString ?? "—")
-        return parts.joined(separator: " · ")
+        if !participants.isEmpty { parts.append(participants.joined(separator: ", ")) }
+        return parts.joined(separator: "  \u{00B7}  ")
+    }
+
+    private func participantNames() -> [String] {
+        guard let model = speakerSidebarModel else { return [] }
+        return model.groups.compactMap { group in
+            guard group.isHost || group.personID != nil else { return nil }
+            return group.pills.first?.displayName
+        }
+    }
+
+    func updateDetailMeta() {
+        guard let item = selectedItem else { return }
+        durationLabel.stringValue = detailString(for: item)
+        let origin = item.dateSource == .file ? "File created: \(item.fullDateTimeString)" : nil
+        durationLabel.toolTip = [item.importedPath ?? item.importedFilename, origin].compactMap { $0 }.joined(separator: "\n")
     }
 
     func updateDetailHeader(_ item: RecordingItem) {
-        headerLabel.stringValue = item.title ?? item.importedFilename ?? item.fullDateTimeString
+        headerLabel.stringValue = RecordingCellView.title(for: item)
         updateRegenerateButtonVisibility()
         updateProcessButton()
+        updateDetailMeta()
+    }
 
-        durationLabel.stringValue = detailString(for: item)
-        durationLabel.toolTip = item.importedPath ?? item.importedFilename
-
-        setBadgesActive(m4a: item.hasAudio, transcript: item.hasTranscript, summary: item.hasSummary)
-
-        if let appName = item.sourceAppName {
-            sourceAppBadge.stringValue = appName
-            badgeActiveStates.sourceApp = true
-            applyBadgeStyle(sourceAppBadge, active: true)
-            sourceAppBadge.isHidden = false
-        } else {
-            badgeActiveStates.sourceApp = false
-            sourceAppBadge.isHidden = true
+    func updateDetailToolbar() {
+        let visible = currentTab.showsMediaDetail && selectedItem != nil
+        for item in detailToolbarItems {
+            item.isEnabled = visible
+            if #available(macOS 15.0, *) { item.isHidden = !visible }
         }
+        updateStatusLayout()
     }
 
     private func showRecordingDetail(_ item: RecordingItem) {
         if isEditingTitle { exitTitleEditMode() }
+        updateDetailToolbar()
         updateDetailHeader(item)
 
         if item.hasAudio {
@@ -1443,6 +1255,23 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         return String(format: "%d:%02d", m, s)
     }
 
+    private func loadMissingDurations(_ items: [RecordingItem]) {
+        let paths = items.filter { $0.duration == nil && $0.hasAudio && !durationsLoading.contains($0.mergedPath) }.map(\.mergedPath)
+        guard !paths.isEmpty else { return }
+        durationsLoading.formUnion(paths)
+        Task.detached(priority: .utility) { [weak self] in
+            for path in paths {
+                let duration = try? await AVURLAsset(url: URL(fileURLWithPath: path)).load(.duration)
+                let seconds = duration.map(CMTimeGetSeconds)
+                await MainActor.run { [weak self] in
+                    self?.durationsLoading.remove(path)
+                    guard let seconds, seconds.isFinite, seconds > 0 else { return }
+                    self?.scheduleDurationUpdate(mergedPath: path, duration: seconds)
+                }
+            }
+        }
+    }
+
     private func scheduleDurationUpdate(mergedPath: String, duration: TimeInterval) {
         pendingDurationUpdates.append((mergedPath: mergedPath, duration: duration))
         durationFlushTimer?.invalidate()
@@ -1456,6 +1285,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         pendingDurationUpdates.removeAll()
 
         for update in updates {
+            knownDurations[update.mergedPath] = update.duration
             for i in allItems.indices where allItems[i].mergedPath == update.mergedPath {
                 allItems[i].duration = update.duration
             }
@@ -1465,41 +1295,17 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             if selectedItem?.mergedPath == update.mergedPath {
                 selectedItem?.duration = update.duration
                 if let item = selectedItem {
-                    durationLabel.stringValue = detailString(for: item)
+                    updateDetailMeta()
                 }
             }
         }
 
+        rebuildSections()
+        isReloadingMediaList = true
+        defer { isReloadingMediaList = false }
         tableView.reloadData()
-
         if let selectedPath = selectedItem?.mergedPath, let row = tableRowForMergedPath(selectedPath) {
             tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-        }
-    }
-
-    private func setBadgesActive(m4a: Bool, transcript: Bool, summary: Bool) {
-        badgeActiveStates.m4a = m4a
-        badgeActiveStates.transcript = transcript
-        badgeActiveStates.summary = summary
-        applyBadgeStyle(m4aBadge, active: m4a)
-        applyBadgeStyle(transcriptBadge, active: transcript)
-        applyBadgeStyle(summaryBadge, active: summary)
-    }
-
-    private func reapplyBadgeColors() {
-        applyBadgeStyle(m4aBadge, active: badgeActiveStates.m4a)
-        applyBadgeStyle(transcriptBadge, active: badgeActiveStates.transcript)
-        applyBadgeStyle(summaryBadge, active: badgeActiveStates.summary)
-        applyBadgeStyle(sourceAppBadge, active: badgeActiveStates.sourceApp)
-    }
-
-    private func applyBadgeStyle(_ label: NSTextField, active: Bool) {
-        if active {
-            label.textColor = BrandColors.accent
-            label.layer?.backgroundColor = BrandColors.accent.withAlphaComponent(0.12).cgColor
-        } else {
-            label.textColor = .tertiaryLabelColor
-            label.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
         }
     }
 
@@ -1512,17 +1318,17 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     }
 
     func loadContentForSelectedTab() {
-        updateSpeakerBarConstraints(visible: speakerSidebarModel?.groups.isEmpty == false)
+        updateSpeakerBarConstraints(visible: true)
         guard let item = selectedItem else { return }
-        let tab = segmentedControl?.selectedSegment ?? 0
+        let tab = detailTab
         let cacheKey = RecordingContentCache.key(for: item.mergedPath, tab: tab)
 
-        if tab != 2, let cached = RecordingContentCache.get(forKey: cacheKey) {
-            contentWebView.loadHTMLString(cached, baseURL: nil)
+        if let cached = RecordingContentCache.get(forKey: cacheKey) {
+            setContent(cached)
             return
         }
 
-        contentWebView.loadHTMLString(RecordingTabRenderer.emptyState("Loading\u{2026}"), baseURL: nil)
+        setContent(RecordingTabRenderer.emptyState("Loading\u{2026}"))
 
         let summaryPath = item.summaryPath
         let transcriptPath = item.transcriptPath
@@ -1550,330 +1356,125 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             let hasSummaryNow = hasSummary || fm.fileExists(atPath: summaryPath)
             let hasTranscriptNow = hasTranscript || fm.fileExists(atPath: transcriptPath)
 
-            let html: String
+            let content: DetailContent
             switch tab {
-            case 0: html = RecordingTabRenderer.renderSummaryTab(
+            case 1: content = RecordingTabRenderer.renderTranscriptTab(
+                    hasTranscript: hasTranscriptNow, transcriptPath: transcriptPath,
+                    speakerNames: speakerNames, speakerColors: speakerColors, pipelineProcessingThis: pipelineProcessingThis)
+            default: content = RecordingTabRenderer.renderSummaryTab(
                     hasSummary: hasSummaryNow, summaryPath: summaryPath,
                     pipelineProcessingThis: pipelineProcessingThis, pipelineQueuedThis: pipelineQueuedThis,
                     terminal: metadata?.processing?.terminal, terminalReason: metadata?.processing?.lastReason,
                     waitingForMemory: waitingForMemory)
-            case 1: html = RecordingTabRenderer.renderTranscriptTab(
-                    hasTranscript: hasTranscriptNow, transcriptPath: transcriptPath,
-                    speakerNames: speakerNames, speakerColors: speakerColors, pipelineProcessingThis: pipelineProcessingThis)
-            case 2: html = RecordingTabRenderer.renderMetaTab(metadata: metadata, date: item.timestamp)
-            default: html = ""
             }
 
             DispatchQueue.main.async { [weak self] in
-                if tab != 2, !pipelineProcessingThis, !pipelineQueuedThis, !waitingForMemory {
-                    RecordingContentCache.set(html, forKey: cacheKey)
+                if !pipelineProcessingThis, !pipelineQueuedThis, !waitingForMemory {
+                    RecordingContentCache.set(content, forKey: cacheKey)
                 }
                 guard let self,
                       self.selectedItem?.mergedPath == mergedPath
                 else { return }
-                self.contentWebView.loadHTMLString(html, baseURL: nil)
+                self.setContent(content)
             }
         }
     }
 
+    func setContent(_ content: DetailContent) {
+        contentAnchors = content.anchors
+        contentTextView.maxTextWidth = content.maxWidth
+        contentTextView.textStorage?.setAttributedString(content.text)
+        contentTextView.scroll(.zero)
+        transcriptFollower?.setBlocks(content.blocks)
+        if let label = pendingSpeakerJump, content.anchors[label] != nil {
+            pendingSpeakerJump = nil
+            DispatchQueue.main.async { [weak self] in self?.scrollTranscript(to: label) }
+        }
+    }
+
+    func scrollTranscript(to label: String) {
+        guard let range = contentAnchors[label], let layout = contentTextView.layoutManager,
+              let container = contentTextView.textContainer else { return }
+        layout.ensureLayout(for: container)
+        let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let header = layout.lineFragmentRect(forGlyphAt: glyphs.location, effectiveRange: nil)
+            .union(layout.boundingRect(forGlyphRange: NSRange(location: glyphs.location, length: 1), in: container))
+        let clip = contentScrollView.contentView
+        let insets = contentScrollView.contentInsets
+        let offset = DetailText.jumpOffset(
+            lineTop: contentTextView.textContainerOrigin.y + header.minY, inset: DetailText.jumpInset,
+            documentHeight: contentTextView.frame.height, visibleHeight: clip.bounds.height,
+            topInset: insets.top, bottomInset: insets.bottom)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: offset))
+        contentScrollView.reflectScrolledClipView(clip)
+        transcriptFollower?.userMoved(toCharacter: range.location)
+        contentTextView.pulse(range)
+    }
+
     // MARK: - Footer
 
-    private func updateFooter() {
-        if isImportingMedia {
-            windowStatusLabel?.stringValue = "Importing audio or video…"
-            return
-        }
-
-        let tab = currentTab
+    func updateFooter() {
+        let subtitle: String
         let count = filteredItems.count
-        let noun = tab == .files
-            ? (count == 1 ? "file" : "files")
-            : (count == 1 ? "recording" : "recordings")
-        let bytes: Int64
-        switch tab {
-        case .files: bytes = mediaBytes.files
-        case .recordings: bytes = mediaBytes.recordings
-        default: bytes = mediaBytes.recordings + mediaBytes.files
+        switch (isImportingMedia, currentTab) {
+        case (true, _):
+            subtitle = "Importing audio or video\u{2026}"
+        case (false, .people):
+            let people = personEntries.filter { $0.isHost || $0.label != nil }.count
+            subtitle = people == 1 ? "1 person" : "\(people) people"
+        case (false, .imported):
+            subtitle = "\(count) \(count == 1 ? "file" : "files") \u{00B7} \(Self.formatSize(mediaBytes.files))"
+        case (false, .recordings):
+            subtitle = "\(count) \(count == 1 ? "recording" : "recordings") \u{00B7} \(Self.formatSize(mediaBytes.recordings))"
         }
-        let size = bytes > 0 ? DiagnosticReporter.formatBytes(bytes) : "0 MB"
-        windowStatusLabel?.stringValue = "\(count) \(noun) · \(size)"
+        countLabel.stringValue = subtitle
+        window?.subtitle = subtitle
+    }
+
+    private static func formatSize(_ bytes: Int64) -> String {
+        bytes > 0 ? DiagnosticReporter.formatBytes(bytes) : "0 MB"
     }
 
     // MARK: - Actions
 
     @objc private func searchChanged() {
         mediaPathToOpen = nil
-        applyFilter()
+        if currentTab == .people {
+            reloadPersons()
+        } else {
+            applyFilter()
+        }
     }
 
     @objc private func tabChanged() {
         loadContentForSelectedTab()
     }
 
-    @objc private func copyContent() {
-        contentWebView.evaluateJavaScript("document.body.innerText") { result, _ in
-            guard let text = result as? String, !text.isEmpty else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        }
+    var detailTab: Int {
+        max(0, segmentedControl?.selectedSegment ?? 0)
     }
 
-    @objc private func copyFilePath() {
-        guard let item = selectedItem else { return }
-        let tab = segmentedControl?.selectedSegment ?? 0
-        let path: String
-        switch tab {
-        case 0: path = item.summaryPath
-        case 1: path = item.transcriptPath
-        case 2: path = PathUtils.metaPath(for: item.mergedPath)
-        default: return
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(path, forType: .string)
-    }
-
-    @objc private func openInChatGPT() {
-        guard let item = selectedItem, item.hasTranscript else { return }
-
-        guard let result = try? SRTParser.parse(contentsOf: item.transcriptPath) else { return }
-        if result.segments.isEmpty { return }
-
-        var lines = [String]()
-        lines.reserveCapacity(result.segments.count)
-        let hostName = app?.config.hostName
-        for seg in result.segments {
-            let speaker = Summarizer.humanReadableLabel(seg.speaker, hostName: hostName)
-            lines.append("[\(speaker)] \(seg.text)")
-        }
-        let transcript = lines.joined(separator: "\n")
-
-        let prompt = """
-        You are an expert conversation analyst. Below is an automatically transcribed recording.
-
-        IMPORTANT CONTEXT:
-        - This transcript was generated by a local speech-to-text model. \
-        Expect transcription errors: misheard words, wrong punctuation, \
-        missing or garbled words.
-        - Speaker labels (Speaker 1, Speaker 2, etc.) may be INCORRECT: \
-        the same person might appear under multiple labels, or different \
-        people might share one label. Use context clues (topic, speaking \
-        style, names mentioned) to determine who is actually speaking.
-        - The transcript quality is imperfect — use your intelligence to \
-        reconstruct what was likely said.
-
-        YOUR TASK:
-        1. First, determine the TYPE of conversation (work meeting, \
-        daily standup, interview, podcast, friendly chat, doctor \
-        consultation, coaching session, lecture, negotiation, etc.)
-        2. Then produce a summary ADAPTED to that type:
-           - Work meeting / standup → Structured summary with decisions, action items (who/what/when), open questions
-           - Interview (job/media) → Key topics discussed, strengths/concerns, notable quotes
-           - Podcast / panel discussion → Topic breakdown with key points per topic, notable quotes
-           - Friendly conversation → Brief retelling of what was discussed, mood/tone
-           - Consultation (medical/legal/coaching) → Recommendations given, action items, follow-ups
-           - Lecture / presentation → Main thesis, key points, Q&A highlights
-           - Negotiation → Positions of each side, agreements reached, outstanding issues
-           - Other → Use your best judgment for the most useful format
-        3. Start your response with a one-line label: "Type: ..."
-        4. Write the summary in the same language as the conversation.
-        5. If speakers mention their names, use real names instead of generic labels.
-
-        TRANSCRIPT:
-        """
-
-        let maxEncodedLength = 60_000
-        let suffix = "\n\n[...transcript truncated due to length...]"
-
-        let fullText = prompt + "\n" + transcript
-        // compile-time constant URL, cannot fail
-        // swiftlint:disable:next force_unwrapping
-        var components = URLComponents(string: "https://chatgpt.com/")!
-        components.queryItems = [URLQueryItem(name: "q", value: fullText)]
-
-        if let url = components.url, url.absoluteString.count <= maxEncodedLength {
-            NSWorkspace.shared.open(url)
-            return
-        }
-
-        var lo = 0
-        var hi = transcript.count
-        while lo < hi {
-            let mid = (lo + hi + 1) / 2
-            let trimmed = String(transcript.prefix(mid)) + suffix
-            components.queryItems = [URLQueryItem(name: "q", value: prompt + "\n" + trimmed)]
-            if let url = components.url, url.absoluteString.count <= maxEncodedLength {
-                lo = mid
-            } else {
-                hi = mid - 1
+    func shareText(for item: RecordingItem) -> String? {
+        switch detailTab {
+        case 0:
+            return try? String(contentsOfFile: item.summaryPath, encoding: .utf8)
+        case 1:
+            guard let segments = try? SRTParser.parse(contentsOf: item.transcriptPath).segments, !segments.isEmpty else {
+                return nil
             }
-        }
-
-        let trimmed = String(transcript.prefix(lo)) + suffix
-        components.queryItems = [URLQueryItem(name: "q", value: prompt + "\n" + trimmed)]
-        guard let url = components.url else { return }
-        NSWorkspace.shared.open(url)
-    }
-
-    @objc private func resummarize() {
-        guard let item = selectedItem, item.hasTranscript else { return }
-        guard app != nil else { return }
-
-        let config = cachedConfig
-
-        if let existing = resummarizePopover, existing.isShown {
-            existing.close()
-            resummarizePopover = nil
-            return
-        }
-
-        showResummarizePopover(for: item, config: config)
-    }
-
-    // MARK: - Re-summarize Popover
-
-    private static let summaryLanguages: [(name: String, code: String?)] = [
-        ("Auto", nil), ("English", "en"), ("Russian", "ru"),
-        ("German", "de"), ("Spanish", "es"), ("French", "fr"), ("Chinese", "zh")
-    ]
-
-    private func showResummarizePopover(for item: RecordingItem, config: Config) {
-        let metaPath = PathUtils.metaPath(for: item.mergedPath)
-        let meta = RecordingMetadataStore.load(from: metaPath)
-        let currentModel: String
-        let currentLanguage: String?
-
-        if let s = meta?.summary {
-            currentModel = s.model
-            currentLanguage = s.language
-        } else {
-            currentModel = config.summaryModel
-            currentLanguage = config.summaryLanguage
-        }
-
-        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 166))
-
-        var yOffset: CGFloat = 136
-
-        let modelLabel = NSTextField(labelWithString: "Model:")
-        modelLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        modelLabel.textColor = .secondaryLabelColor
-        modelLabel.frame = NSRect(x: 16, y: yOffset, width: 60, height: 17)
-        contentView.addSubview(modelLabel)
-
-        let modelPopup = NSPopUpButton(frame: NSRect(x: 80, y: yOffset - 2, width: 184, height: 22), pullsDown: false)
-        modelPopup.font = .systemFont(ofSize: 11)
-        for (i, m) in Config.summaryModelChoices.enumerated() {
-            modelPopup.addItem(withTitle: m.name)
-            if m.id == currentModel { modelPopup.selectItem(at: i) }
-        }
-        contentView.addSubview(modelPopup)
-        popoverModelPopup = modelPopup
-
-        yOffset -= 32
-
-        let langLabel = NSTextField(labelWithString: "Language:")
-        langLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        langLabel.textColor = .secondaryLabelColor
-        langLabel.frame = NSRect(x: 16, y: yOffset, width: 60, height: 17)
-        contentView.addSubview(langLabel)
-
-        let langPopup = NSPopUpButton(frame: NSRect(x: 80, y: yOffset - 2, width: 184, height: 22), pullsDown: false)
-        langPopup.font = .systemFont(ofSize: 11)
-        for (i, l) in Self.summaryLanguages.enumerated() {
-            langPopup.addItem(withTitle: l.name)
-            if l.code == currentLanguage { langPopup.selectItem(at: i) }
-        }
-        contentView.addSubview(langPopup)
-        popoverLanguagePopup = langPopup
-
-        yOffset -= 40
-
-        let resetButton = NSButton(title: "Use App Settings", target: self, action: #selector(popoverResetDefaults))
-        resetButton.bezelStyle = .rounded
-        resetButton.font = .systemFont(ofSize: 11)
-        resetButton.frame = NSRect(x: 16, y: yOffset, width: 120, height: 24)
-        contentView.addSubview(resetButton)
-
-        let goButton = NSButton(title: "Re-summarize", target: self, action: #selector(popoverResummarize))
-        goButton.bezelStyle = .rounded
-        goButton.font = .systemFont(ofSize: 11, weight: .semibold)
-        goButton.contentTintColor = BrandColors.accent
-        goButton.frame = NSRect(x: 164, y: yOffset, width: 100, height: 24)
-        goButton.keyEquivalent = "\r"
-        contentView.addSubview(goButton)
-
-        let vc = NSViewController()
-        vc.view = contentView
-
-        let popover = NSPopover()
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        popover.contentSize = NSSize(width: 280, height: 198)
-
-        resummarizePopover = popover
-        if let anchor = contentWebView {
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
+            let hostName = app?.config.hostName
+            return segments.map { "[\(Summarizer.humanReadableLabel($0.speaker, hostName: hostName))] \($0.text)" }
+                .joined(separator: "\n")
+        default:
+            return nil
         }
     }
 
-    @objc private func popoverResetDefaults() {
-        guard let app else { return }
-        let config = app.config
-
-        if let popup = popoverModelPopup {
-            if let idx = Config.summaryModelChoices.firstIndex(where: { $0.id == config.summaryModel }) {
-                popup.selectItem(at: idx)
-            }
-        }
-        if let popup = popoverLanguagePopup {
-            if let idx = Self.summaryLanguages.firstIndex(where: { $0.code == config.summaryLanguage }) {
-                popup.selectItem(at: idx)
-            }
-        }
-    }
-
-    @objc private func popoverResummarize() {
-        guard let item = selectedItem, item.hasTranscript else { return }
-        guard let app else { return }
-
-        let modelIdx = popoverModelPopup?.indexOfSelectedItem ?? 0
-        let modelID = modelIdx < Config.summaryModelChoices.count ? Config.summaryModelChoices[modelIdx].id : Config.defaultSummaryModel
-
-        let langIdx = popoverLanguagePopup?.indexOfSelectedItem ?? 0
-        let language: String? = langIdx < Self.summaryLanguages.count ? Self.summaryLanguages[langIdx].code : nil
-
-        let prompt = app.config.summaryPrompt
-
-        resummarizePopover?.close()
-        resummarizePopover = nil
-
-        let mergedPath = item.mergedPath
-        let srtPath = item.transcriptPath
-        let summaryPath = item.summaryPath
-        let debugPath = PathUtils.summaryDebugPath(for: mergedPath)
-
-        let settings = RecordingMetadata.SummarySettings(
-            model: modelID,
-            language: language,
-            customPrompt: prompt == .custom ? app.config.summaryCustomPrompt : nil
-        )
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let fm = FileManager.default
-            try? fm.removeItem(atPath: summaryPath)
-            try? fm.removeItem(atPath: debugPath)
-
-            let metaPath = PathUtils.metaPath(for: mergedPath)
-            RecordingMetadataStore.clearPipelineTitleIfNotUserEdited(at: metaPath)
-
-            DispatchQueue.main.async { [weak self] in
-                RecordingContentCache.invalidate(for: mergedPath)
-                self?.refreshList()
-                self?.loadContentForSelectedTab()
-            }
-
-            app.resummarizeRecording(mergedPath: mergedPath, srtPath: srtPath, settings: settings)
-        }
+    @objc func showInfo(_: Any?) {
+        guard selectedItem != nil else { return }
+        speakerSidebarOpen = true
+        selectInspectorPane(1)
+        updateSpeakerBarConstraints(visible: true)
     }
 
     @objc private func deleteAudioOnly() {
@@ -1914,140 +1515,13 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     private func updateRebuildButton(for _: RecordingItem) { /* no-op */ }
 
-    // MARK: - Re-transcribe Popover
-
-    @objc private func retranscribe() {
-        guard let item = selectedItem, item.hasAudio else { return }
-        guard app != nil else { return }
-
-        if let existing = retranscribePopover, existing.isShown {
-            existing.close()
-            retranscribePopover = nil
-            return
-        }
-        showRetranscribePopover(for: item, config: cachedConfig)
-    }
-
-    private func showRetranscribePopover(for item: RecordingItem, config: Config) {
-        let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: item.mergedPath))
-        let currentModel = meta?.stt?.model ?? config.sttModel.rawValue
-        let currentLanguage = meta?.stt?.language ?? config.sttLanguage
-
-        let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: 166))
-        var yOffset: CGFloat = 136
-
-        let modelLabel = NSTextField(labelWithString: "Model:")
-        modelLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        modelLabel.textColor = .secondaryLabelColor
-        modelLabel.frame = NSRect(x: 16, y: yOffset, width: 60, height: 17)
-        contentView.addSubview(modelLabel)
-
-        let modelPopup = NSPopUpButton(frame: NSRect(x: 80, y: yOffset - 2, width: 184, height: 22), pullsDown: false)
-        modelPopup.font = .systemFont(ofSize: 11)
-        for (i, m) in STTModel.allCases.enumerated() {
-            modelPopup.addItem(withTitle: m.displayName)
-            modelPopup.lastItem?.representedObject = m.rawValue
-            if m.rawValue == currentModel { modelPopup.selectItem(at: i) }
-        }
-        contentView.addSubview(modelPopup)
-        retranscribeModelPopup = modelPopup
-
-        yOffset -= 32
-
-        let langLabel = NSTextField(labelWithString: "Language:")
-        langLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        langLabel.textColor = .secondaryLabelColor
-        langLabel.frame = NSRect(x: 16, y: yOffset, width: 60, height: 17)
-        contentView.addSubview(langLabel)
-
-        let langPopup = NSPopUpButton(frame: NSRect(x: 80, y: yOffset - 2, width: 184, height: 22), pullsDown: false)
-        langPopup.font = .systemFont(ofSize: 11)
-        for (i, lang) in SupportedLanguages.all.enumerated() {
-            langPopup.addItem(withTitle: lang.name)
-            langPopup.lastItem?.representedObject = lang.code as Any?
-            if lang.code == currentLanguage { langPopup.selectItem(at: i) }
-        }
-        contentView.addSubview(langPopup)
-        retranscribeLanguagePopup = langPopup
-
-        yOffset -= 40
-
-        let resetButton = NSButton(title: "Use App Settings", target: self, action: #selector(popoverRetranscribeResetDefaults))
-        resetButton.bezelStyle = .rounded
-        resetButton.font = .systemFont(ofSize: 11)
-        resetButton.frame = NSRect(x: 16, y: yOffset, width: 120, height: 24)
-        contentView.addSubview(resetButton)
-
-        let goButton = NSButton(title: "Re-transcribe", target: self, action: #selector(popoverRetranscribe))
-        goButton.bezelStyle = .rounded
-        goButton.font = .systemFont(ofSize: 11, weight: .semibold)
-        goButton.contentTintColor = BrandColors.accent
-        goButton.frame = NSRect(x: 164, y: yOffset, width: 100, height: 24)
-        goButton.keyEquivalent = "\r"
-        contentView.addSubview(goButton)
-
-        let vc = NSViewController()
-        vc.view = contentView
-
-        let popover = NSPopover()
-        popover.contentViewController = vc
-        popover.behavior = .transient
-        popover.contentSize = NSSize(width: 280, height: 198)
-
-        retranscribePopover = popover
-        if let anchor = contentWebView {
-            popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY)
-        }
-    }
-
-    @objc private func popoverRetranscribeResetDefaults() {
-        guard let app else { return }
-        let config = app.config
-        if let popup = retranscribeModelPopup,
-           let idx = STTModel.allCases.firstIndex(where: { $0.rawValue == config.sttModel.rawValue }) {
-            popup.selectItem(at: idx)
-        }
-        if let popup = retranscribeLanguagePopup,
-           let idx = SupportedLanguages.all.firstIndex(where: { $0.code == config.sttLanguage }) {
-            popup.selectItem(at: idx)
-        }
-    }
-
-    @objc private func popoverRetranscribe() {
-        guard let item = selectedItem, item.hasAudio else { return }
-        guard let app else { return }
-
-        let modelID = (retranscribeModelPopup?.selectedItem?.representedObject as? String)
-            ?? app.config.sttModel.rawValue
-        let language = retranscribeLanguagePopup?.selectedItem?.representedObject as? String
-
-        retranscribePopover?.close()
-        retranscribePopover = nil
-
-        let mergedPath = item.mergedPath
-        audioPlayerView.stop()
-
-        app.retranscribeRecording(
-            mergedPath: mergedPath,
-            settings: RecordingMetadata.STTSettings(model: modelID, language: language)
-        )
-        RecordingContentCache.invalidate(for: mergedPath)
-        if selectedItem?.mergedPath == mergedPath {
-            selectedItem?.hasTranscript = false
-            selectedItem?.hasSummary = false
-        }
-        lastPipelineProcessingThis = true
-        refreshList()
-        loadContentForSelectedTab()
-    }
-
     @objc private func deleteRecording() {
         guard let item = selectedItem else { return }
 
         audioPlayerView.stop()
         audioPlayerView.isHidden = true
 
-        let alert = NSAlert()
+        let alert = NSAlert.branded()
         alert.messageText = "Delete Recording?"
         alert.informativeText = "This will move the recording and its associated files to the Trash."
         alert.alertStyle = .warning
@@ -2091,39 +1565,24 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     }
 }
 
-// MARK: - NSSplitViewDelegate
+// MARK: - NSTextViewDelegate
 
-extension RecordingManagerWindow: NSSplitViewDelegate {
-    public func splitView(_ splitView: NSSplitView,
-                          constrainMinCoordinate proposedMinimumPosition: CGFloat,
-                          ofSubviewAt dividerIndex: Int) -> CGFloat {
-        guard dividerIndex == 0 else { return proposedMinimumPosition }
-        return round(splitView.bounds.width / 6)
-    }
-}
-
-// MARK: - WKNavigationDelegate
-
-extension RecordingManagerWindow: WKNavigationDelegate {
-    public func webView(
-        _: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
-    ) {
-        if let url = navigationAction.request.url, url.scheme == "speaker" {
-            let encoded = String(url.absoluteString.dropFirst("speaker:".count))
-            showSpeakerInSidebar(label: encoded.removingPercentEncoding ?? encoded)
-            decisionHandler(.cancel)
-            return
+extension RecordingManagerWindow: NSTextViewDelegate {
+    public func textView(_: NSTextView, clickedOnLink link: Any, at _: Int) -> Bool {
+        guard let url = link as? URL ?? (link as? String).flatMap(URL.init(string:)) else { return false }
+        let value = url.absoluteString.split(separator: ":", maxSplits: 1).last.map(String.init) ?? ""
+        let decoded = value.removingPercentEncoding ?? value
+        switch url.scheme {
+        case DetailText.speakerScheme:
+            showSpeakerInSidebar(label: decoded)
+        case DetailText.timeScheme:
+            if let seconds = Double(decoded), !audioPlayerView.isHidden { audioPlayerView.play(from: seconds) }
+        case "http", "https":
+            NSWorkspace.shared.open(url)
+        default:
+            return false
         }
-        if navigationAction.navigationType == .other {
-            decisionHandler(.allow)
-        } else {
-            if let url = navigationAction.request.url, url.scheme == "http" || url.scheme == "https" {
-                NSWorkspace.shared.open(url)
-            }
-            decisionHandler(.cancel)
-        }
+        return true
     }
 }
 
@@ -2136,33 +1595,50 @@ extension RecordingManagerWindow: NSToolbarDelegate {
         willBeInsertedIntoToolbar _: Bool
     ) -> NSToolbarItem? {
         switch itemIdentifier {
-        case Self.viewModeID:
+        case Self.listSeparatorID:
+            guard let splitView = librarySplit?.splitView else { return nil }
+            return NSTrackingSeparatorToolbarItem(identifier: itemIdentifier, splitView: splitView, dividerIndex: 0)
+        case Self.navigationID:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "View"
-            let segmented = NSSegmentedControl(
-                labels: ["Home", "Recordings", "Files", "Persons", "Settings"],
-                trackingMode: .selectOne,
-                target: self,
-                action: #selector(topLevelModeChanged)
-            )
-            segmented.selectedSegment = initialTab.rawValue
-            segmented.segmentStyle = .automatic
-            segmented.setWidth(70, forSegment: Tab.home.rawValue)
-            segmented.setWidth(90, forSegment: Tab.recordings.rawValue)
-            segmented.setWidth(55, forSegment: Tab.files.rawValue)
-            segmented.setWidth(70, forSegment: Tab.persons.rawValue)
-            segmented.setWidth(75, forSegment: Tab.settings.rawValue)
-            item.view = segmented
-            toolbarSegmented = segmented
+            item.view = navigationControl
+            item.label = "Library"
             return item
-        case Self.importID:
+        case Self.statusID:
+            guard let view = callStatus?.view else { return nil }
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Import…"
-            item.toolTip = "Import audio or video files (⌘I)"
-            item.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: "Import")
+            item.view = view
+            item.label = "Status"
+            item.isBordered = false
+            return item
+        case Self.settingsID:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Settings"
+            item.toolTip = "Settings (\u{2318},)"
+            item.isBordered = false
+            item.view = settingsButton
+            return item
+        case Self.detailTabsID:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.view = segmentedControl
+            item.label = "View"
+            detailToolbarItems.append(item)
+            return item
+        case Self.shareID:
+            let item = NSSharingServicePickerToolbarItem(itemIdentifier: itemIdentifier)
+            item.delegate = self
+            item.toolTip = "Share"
+            detailToolbarItems.append(item)
+            return item
+        case Self.inspectorID:
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = "Inspector"
+            item.toolTip = "Show or hide speakers and info"
+            item.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Inspector")
+
             item.isBordered = true
             item.target = self
-            item.action = #selector(importMediaFromToolbar)
+            item.action = #selector(toggleSpeakerSidebar)
+            detailToolbarItems.append(item)
             return item
         default:
             return nil
@@ -2170,30 +1646,53 @@ extension RecordingManagerWindow: NSToolbarDelegate {
     }
 
     public func toolbarDefaultItemIdentifiers(_ _: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.viewModeID, .flexibleSpace, Self.importID]
+        [Self.navigationID, .flexibleSpace, Self.listSeparatorID,
+         .flexibleSpace, Self.detailTabsID, .flexibleSpace, Self.shareID, Self.inspectorID,
+         .inspectorTrackingSeparator, .flexibleSpace, Self.statusID, Self.settingsID]
     }
 
-    public func toolbarAllowedItemIdentifiers(_ _: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.viewModeID, .flexibleSpace, Self.importID]
+    public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
     }
 
-    @objc func importMediaFromToolbar() {
+    @objc func openSettingsFromToolbar() {
+        showSettings()
+    }
+
+    @objc func chooseFilesToImport() {
+        select(.imported)
         guard !isImportingMedia, let window, window.attachedSheet == nil else { return }
         MediaImportPanel.present(in: window) { [weak self] urls in
             self?.importMedia(urls)
         }
     }
 
+    private func showImporting(_ name: String?) {
+        guard importingFileName != name else { return }
+        importingFileName = name
+        guard currentTab == .imported else { return }
+        let selected = tableView.selectedRow >= 0 ? item(atRow: tableView.selectedRow)?.mergedPath : nil
+        rebuildSections()
+        isReloadingMediaList = true
+        tableView.reloadData()
+        if let selected, let row = tableRowForMergedPath(selected) {
+            tableView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        isReloadingMediaList = false
+    }
+
     func importMedia(_ urls: [URL]) {
         guard let app, !isImportingMedia, !urls.isEmpty else { return }
-        select(.files)
+        select(.imported)
         isImportingMedia = true
         updateFooter()
+        showImporting(urls.first?.lastPathComponent)
 
         Task { @MainActor in
             var firstRecordingID: String?
             var failures: [String] = []
             for url in urls {
+                showImporting(url.lastPathComponent)
                 do {
                     let id = try await app.importMediaFile(at: url, requiresTranscription: false)
                     firstRecordingID = firstRecordingID ?? id
@@ -2202,11 +1701,12 @@ extension RecordingManagerWindow: NSToolbarDelegate {
                 }
             }
             isImportingMedia = false
+            importingFileName = nil
             updateFooter()
             refreshListPreservingSelection(openingRecordingID: firstRecordingID)
 
             guard !failures.isEmpty, let window, window.isVisible else { return }
-            let alert = NSAlert()
+            let alert = NSAlert.branded()
             alert.alertStyle = .warning
             alert.messageText = failures.count == 1 ? "Couldn’t import a file" : "Couldn’t import some files"
             alert.informativeText = failures.joined(separator: "\n")
@@ -2215,13 +1715,9 @@ extension RecordingManagerWindow: NSToolbarDelegate {
     }
 }
 
-// MARK: - AppearanceAwareView
-
-private final class AppearanceAwareView: NSView {
-    var onAppearanceChange: (() -> Void)?
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        onAppearanceChange?()
+extension RecordingManagerWindow: NSSharingServicePickerToolbarItemDelegate {
+    public func items(for _: NSSharingServicePickerToolbarItem) -> [Any] {
+        guard let item = selectedItem, let text = shareText(for: item), !text.isEmpty else { return [] }
+        return [text]
     }
 }

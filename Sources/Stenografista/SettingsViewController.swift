@@ -1,52 +1,44 @@
 import AppKit
 import ServiceManagement
 
-// MARK: - Settings Tab
-
 public final class SettingsViewController: NSObject {
     public enum Section: Int, CaseIterable {
-        case general, recognition, excludedApps, mcp, about
+        case general, recognition, excludedApps, mcp
 
         var title: String {
             switch self {
             case .general: return "General"
             case .recognition: return "Recognition"
             case .excludedApps: return "Excluded Apps"
-            case .mcp: return "MCP"
-            case .about: return "About"
+            case .mcp: return "AI Agents"
             }
         }
 
         var symbol: String {
             switch self {
             case .general: return "gearshape"
-            case .recognition: return "brain"
+            case .recognition: return "waveform"
             case .excludedApps: return "nosign"
             case .mcp: return "point.3.connected.trianglepath.dotted"
-            case .about: return "info.circle"
             }
         }
+
+        var toolbarID: NSToolbarItem.Identifier { NSToolbarItem.Identifier("settings.\(rawValue)") }
     }
 
-    private static let formSize = NSSize(width: 500, height: 460)
-    private static let sidebarWidth: CGFloat = 200
+    static let formWidth: CGFloat = 520
+    private static let windowWidth: CGFloat = 680
 
-    public private(set) lazy var view: NSView = buildView()
+    public private(set) lazy var view: NSView = NSView()
 
-    private let sectionsTable = NSTableView()
-    private let paneContainer = NSView()
-    private let aboutViewController = AboutViewController()
     private var activeSection = Section.general
-
     private weak var app: App?
-
-    private var generalView: NSView?
-    private var recognitionView: NSView?
-    private var excludedAppsView: NSView?
-    private var mcpView: NSView?
+    private weak var window: NSWindow?
+    private var panes: [Section: NSView] = [:]
 
     private var launchAtLoginSwitch: NSSwitch?
     private var autoUpdateSwitch: NSSwitch?
+    private var preventSleepSwitch: NSSwitch?
     private var autoCleanPopup: NSPopUpButton?
     private var keepWAVSwitch: NSSwitch?
     private var saveSummaryDebugSwitch: NSSwitch?
@@ -55,18 +47,16 @@ public final class SettingsViewController: NSObject {
     private var systemAudioTestInFlight = false
     private var sttModelPopup: NSPopUpButton?
     private var sttLanguagePopup: NSPopUpButton?
-    private var summaryCustomSwitch: NSSwitch?
     private var summaryCustomField: NSTextView?
     private var summaryModelPopup: NSPopUpButton?
     private var summaryLanguagePopup: NSPopUpButton?
     private var excludedAppsTable: NSTableView?
-    private var excludedAppsScrollView: NSScrollView?
+    private var excludedAppsHeight: NSLayoutConstraint?
     private var removeExcludedButton: NSButton?
     private var mcpServerSwitch: NSSwitch?
-    private var agentCheckboxes: [(agent: AgentRegistrar.Agent, checkbox: NSButton)] = []
+    private var agentSwitches: [(agent: AgentRegistrar.Agent, toggle: NSSwitch, detail: NSTextField)] = []
 
     private let agentRegistrar: AgentRegistrar
-
     private var excludedAppsEntries: [(bundleID: String, name: String)] = []
 
     public init(app: App, agentRegistrar: AgentRegistrar = AgentRegistrar()) {
@@ -76,628 +66,331 @@ public final class SettingsViewController: NSObject {
     }
 
     public func show(section: Section? = nil) {
-        _ = view
+        if panes.isEmpty { buildPanes() }
         showSection(section ?? activeSection)
         reloadValues()
     }
 
+    func attach(to window: NSWindow) {
+        self.window = window
+        let toolbar = NSToolbar(identifier: "SettingsToolbar")
+        toolbar.delegate = self
+        toolbar.displayMode = .iconAndLabel
+        toolbar.allowsUserCustomization = false
+        window.toolbar = toolbar
+        window.toolbarStyle = .preference
+        window.contentView = view
+    }
+
     // MARK: - Construction
 
-    private func buildView() -> NSView {
-        generalView = buildGeneralView()
-        recognitionView = buildRecognitionView()
-        excludedAppsView = buildExcludedAppsView()
-        mcpView = buildMCPView()
+    private func buildPanes() {
+        panes[.general] = buildGeneralView()
+        panes[.recognition] = buildRecognitionView()
+        panes[.excludedApps] = buildExcludedAppsView()
+        panes[.mcp] = buildMCPView()
         sttModelPopup?.setAccessibilityLabel("Speech Recognition Model")
         sttLanguagePopup?.setAccessibilityLabel("Speech Recognition Language")
         summaryModelPopup?.setAccessibilityLabel("Summary Model")
         summaryLanguagePopup?.setAccessibilityLabel("Summary Language")
-        autoCleanPopup?.setAccessibilityLabel("Auto-clean Audio")
-
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("section"))
-        sectionsTable.addTableColumn(column)
-        sectionsTable.headerView = nil
-        sectionsTable.style = .sourceList
-        sectionsTable.rowHeight = 30
-        sectionsTable.allowsEmptySelection = false
-        sectionsTable.dataSource = self
-        sectionsTable.delegate = self
-
-        let sidebar = NSScrollView()
-        sidebar.documentView = sectionsTable
-        sidebar.drawsBackground = false
-        sidebar.hasVerticalScroller = false
-
-        let divider = NSBox()
-        divider.boxType = .separator
-
-        let content = NSView()
-        for sub in [sidebar, divider, paneContainer] as [NSView] {
-            sub.translatesAutoresizingMaskIntoConstraints = false
-            content.addSubview(sub)
-        }
-        NSLayoutConstraint.activate([
-            sidebar.topAnchor.constraint(equalTo: content.topAnchor, constant: Spacing.small),
-            sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: Self.sidebarWidth),
-
-            divider.topAnchor.constraint(equalTo: content.topAnchor),
-            divider.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            divider.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            divider.widthAnchor.constraint(equalToConstant: 1),
-
-            paneContainer.topAnchor.constraint(equalTo: content.topAnchor),
-            paneContainer.leadingAnchor.constraint(equalTo: divider.trailingAnchor),
-            paneContainer.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            paneContainer.bottomAnchor.constraint(equalTo: content.bottomAnchor)
-        ])
-        return content
+        autoCleanPopup?.setAccessibilityLabel("Delete Audio")
     }
-
-    // MARK: - Section Switching
 
     private func showSection(_ section: Section) {
         activeSection = section
-        if sectionsTable.selectedRow != section.rawValue {
-            sectionsTable.selectRowIndexes(IndexSet(integer: section.rawValue), byExtendingSelection: false)
-        }
-        paneContainer.subviews.forEach { $0.removeFromSuperview() }
-
-        let pane: NSView?
-        switch section {
-        case .general: pane = generalView
-        case .recognition: pane = recognitionView
-        case .excludedApps:
-            pane = excludedAppsView
-            reloadExcludedApps()
-        case .mcp: pane = mcpView
-        case .about: pane = aboutViewController.view
-        }
-        guard let pane else { return }
-
+        window?.toolbar?.selectedItemIdentifier = section.toolbarID
+        window?.title = section.title
+        view.subviews.forEach { $0.removeFromSuperview() }
+        guard let pane = panes[section] else { return }
+        if section == .excludedApps { reloadExcludedApps() }
         pane.translatesAutoresizingMaskIntoConstraints = false
-        paneContainer.addSubview(pane)
-        if section == .about {
-            let width = pane.widthAnchor.constraint(equalTo: paneContainer.widthAnchor)
-            width.priority = .defaultHigh
-            NSLayoutConstraint.activate([
-                pane.topAnchor.constraint(equalTo: paneContainer.topAnchor),
-                pane.bottomAnchor.constraint(equalTo: paneContainer.bottomAnchor),
-                pane.centerXAnchor.constraint(equalTo: paneContainer.centerXAnchor),
-                pane.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
-                width
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                pane.topAnchor.constraint(equalTo: paneContainer.topAnchor),
-                pane.centerXAnchor.constraint(equalTo: paneContainer.centerXAnchor),
-                pane.widthAnchor.constraint(equalToConstant: Self.formSize.width),
-                pane.heightAnchor.constraint(equalToConstant: Self.formSize.height)
-            ])
-        }
+        view.addSubview(pane)
+        NSLayoutConstraint.activate([
+            pane.topAnchor.constraint(equalTo: view.topAnchor, constant: 22),
+            pane.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            pane.widthAnchor.constraint(equalToConstant: Self.formWidth)
+        ])
+        pane.layoutSubtreeIfNeeded()
+        let height = max(pane.fittingSize.height + 22 + 36, 300)
+        guard let window else { return }
+        let content = NSSize(width: Self.windowWidth, height: height)
+        var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: content))
+        frame.origin = NSPoint(x: window.frame.minX, y: window.frame.maxY - frame.height)
+        window.setFrame(frame, display: true, animate: window.isVisible)
     }
 
-    // MARK: - General Tab
+    // MARK: - General
 
     private func buildGeneralView() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 460))
+        let launch = makeSwitch(#selector(toggleLaunchAtLogin), "Launch at login")
+        let updates = makeSwitch(#selector(toggleAutoUpdate), "Check for updates automatically")
+        let sleep = makeSwitch(#selector(togglePreventSleep), "Prevent sleep while processing")
+        launchAtLoginSwitch = launch
+        autoUpdateSwitch = updates
+        preventSleepSwitch = sleep
 
-        let padding: CGFloat = 20
-        var yOffset = view.bounds.height - padding
+        let clean = NSPopUpButton(frame: .zero, pullsDown: false)
+        for (title, days) in [("Never", 0), ("Immediately", -1), ("After 7 days", 7), ("After 30 days", 30), ("After 90 days", 90)] {
+            clean.addItem(withTitle: title)
+            clean.lastItem?.representedObject = days
+        }
+        clean.target = self
+        clean.action = #selector(selectAutoClean(_:))
+        autoCleanPopup = clean
 
-        yOffset = addSectionHeader("General", to: view, yOffset: yOffset, padding: padding)
+        let test = NSButton(title: "Test", target: self, action: #selector(testSystemAudio))
+        Self.styleSecondary(test)
+        systemAudioTestButton = test
+        let audioRow = SettingsForm.row("System audio", detail: " ", control: test)
+        systemAudioStatusLabel = audioRow.detail
 
-        let launchSwitch: NSSwitch
-        (launchSwitch, yOffset) = addToggleRow(
-            "Launch at Login", target: self, action: #selector(toggleLaunchAtLogin),
-            to: view, yOffset: yOffset, padding: padding
-        )
-        self.launchAtLoginSwitch = launchSwitch
+        let keepWAV = makeSwitch(#selector(toggleKeepWAV), "Keep WAV files")
+        let debug = makeSwitch(#selector(toggleSaveSummaryDebug), "Save summary debug log")
+        keepWAVSwitch = keepWAV
+        saveSummaryDebugSwitch = debug
 
-        let updateSwitch: NSSwitch
-        (updateSwitch, yOffset) = addToggleRow(
-            "Check for Updates Automatically", target: self, action: #selector(toggleAutoUpdate),
-            to: view, yOffset: yOffset, padding: padding
-        )
-        self.autoUpdateSwitch = updateSwitch
-
-        let rowHeight: CGFloat = 26
-        let contentWidth = view.bounds.width - padding * 2
-
-        let autoCleanLabel = NSTextField(labelWithString: "Auto-clean Audio")
-        autoCleanLabel.font = NSFont.systemFont(ofSize: 13)
-        autoCleanLabel.autoresizingMask = []
-        autoCleanLabel.sizeToFit()
-        autoCleanLabel.frame = NSRect(x: padding, y: yOffset - rowHeight, width: 140, height: rowHeight)
-        view.addSubview(autoCleanLabel)
-
-        let autoCleanPopup = NSPopUpButton(frame: NSRect(
-            x: contentWidth - 200 + padding, y: yOffset - rowHeight, width: 200, height: rowHeight
-        ))
-        autoCleanPopup.autoresizingMask = []
-        autoCleanPopup.addItem(withTitle: "Never")
-        autoCleanPopup.lastItem?.representedObject = 0 as Int
-        autoCleanPopup.addItem(withTitle: "Immediately")
-        autoCleanPopup.lastItem?.representedObject = -1 as Int
-        autoCleanPopup.addItem(withTitle: "After 7 days")
-        autoCleanPopup.lastItem?.representedObject = 7 as Int
-        autoCleanPopup.addItem(withTitle: "After 30 days")
-        autoCleanPopup.lastItem?.representedObject = 30 as Int
-        autoCleanPopup.addItem(withTitle: "After 90 days")
-        autoCleanPopup.lastItem?.representedObject = 90 as Int
-        autoCleanPopup.target = self
-        autoCleanPopup.action = #selector(selectAutoClean(_:))
-        view.addSubview(autoCleanPopup)
-        self.autoCleanPopup = autoCleanPopup
-        yOffset -= rowHeight + 16
-
-        let testButton = NSButton(title: "Test System Audio", target: self, action: #selector(testSystemAudio))
-        testButton.bezelStyle = .rounded
-        testButton.autoresizingMask = []
-        testButton.sizeToFit()
-        let buttonWidth = testButton.frame.width
-        testButton.frame = NSRect(
-            x: padding + contentWidth - buttonWidth, y: yOffset - rowHeight - 6,
-            width: buttonWidth, height: rowHeight + 4
-        )
-        view.addSubview(testButton)
-        self.systemAudioTestButton = testButton
-
-        let statusLabel = NSTextField(wrappingLabelWithString: "")
-        statusLabel.font = NSFont.systemFont(ofSize: 13)
-        statusLabel.autoresizingMask = []
-        statusLabel.frame = NSRect(x: padding, y: yOffset - 40, width: contentWidth - buttonWidth - 12, height: 40)
-        view.addSubview(statusLabel)
-        self.systemAudioStatusLabel = statusLabel
-        yOffset -= 40 + 16
-
-        let separatorLine = NSBox()
-        separatorLine.boxType = .separator
-        separatorLine.frame = NSRect(x: padding, y: yOffset - 1, width: contentWidth, height: 1)
-        separatorLine.autoresizingMask = [.width]
-        view.addSubview(separatorLine)
-        yOffset -= 14
-
-        yOffset = addSectionHeader("Debug", to: view, yOffset: yOffset, padding: padding)
-
-        let keepWAV: NSSwitch
-        (keepWAV, yOffset) = addToggleRow(
-            "Keep WAV Files", target: self, action: #selector(toggleKeepWAV),
-            to: view, yOffset: yOffset, padding: padding
-        )
-        self.keepWAVSwitch = keepWAV
-
-        let debugToggle: NSSwitch
-        (debugToggle, _) = addToggleRow(
-            "Save Summary Debug Log", target: self, action: #selector(toggleSaveSummaryDebug),
-            to: view, yOffset: yOffset, padding: padding
-        )
-        self.saveSummaryDebugSwitch = debugToggle
-
-        return view
+        return SettingsForm.stack([
+            SettingsForm.group([
+                SettingsForm.row("Launch at login", control: launch).view,
+                SettingsForm.row("Check for updates automatically", control: updates).view,
+                SettingsForm.row("Prevent sleep while processing", detail: "Keeps the Mac awake until transcripts and summaries are done.",
+                                 control: sleep).view
+            ]),
+            SettingsForm.group([
+                SettingsForm.row("Delete audio", detail: "Transcripts and summaries stay.", control: clean).view,
+                audioRow.view
+            ]),
+            SettingsForm.group([
+                SettingsForm.row("Keep WAV files", control: keepWAV).view,
+                SettingsForm.row("Save summary debug log", control: debug).view
+            ])
+        ])
     }
 
-    // MARK: - Recognition Tab
+    // MARK: - Recognition
 
     private func buildRecognitionView() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 460))
-
-        let padding: CGFloat = 20
-        let labelWidth: CGFloat = 110
-        let popupX = padding + labelWidth + 8
-        let popupWidth: CGFloat = 260
-        var yOffset = view.bounds.height - padding
-        let rowHeight: CGFloat = 24
-
-        yOffset = addSectionHeader("Speech Recognition", to: view, yOffset: yOffset, padding: padding)
-
-        let sttModelLabel = NSTextField(labelWithString: "Model")
-        sttModelLabel.font = NSFont.systemFont(ofSize: 13)
-        sttModelLabel.sizeToFit()
-        sttModelLabel.frame = NSRect(x: padding, y: yOffset - rowHeight, width: labelWidth, height: rowHeight)
-        view.addSubview(sttModelLabel)
-
-        let sttModelPopup = NSPopUpButton(frame: NSRect(x: popupX, y: yOffset - rowHeight, width: popupWidth, height: rowHeight))
-        for model in STTModel.allCases {
-            sttModelPopup.addItem(withTitle: model.displayName)
-            sttModelPopup.lastItem?.representedObject = model.rawValue
-        }
-        sttModelPopup.target = self
-        sttModelPopup.action = #selector(selectSTTModel(_:))
-        view.addSubview(sttModelPopup)
-        self.sttModelPopup = sttModelPopup
-        yOffset -= rowHeight + 10
-
-        let sttLangLabel = NSTextField(labelWithString: "Language")
-        sttLangLabel.font = NSFont.systemFont(ofSize: 13)
-        sttLangLabel.sizeToFit()
-        sttLangLabel.frame = NSRect(x: padding, y: yOffset - rowHeight, width: labelWidth, height: rowHeight)
-        view.addSubview(sttLangLabel)
-
-        let sttLangPopup = NSPopUpButton(frame: NSRect(x: popupX, y: yOffset - rowHeight, width: popupWidth, height: rowHeight))
-        for lang in Self.languages {
-            // lang.code is checked non-nil in the ternary condition
-            // swiftlint:disable:next force_unwrapping
-            let title = lang.code != nil ? "\(lang.name) (\(lang.code!))" : lang.name
-            sttLangPopup.addItem(withTitle: title)
-            sttLangPopup.lastItem?.representedObject = lang.code as Any?
-        }
-        sttLangPopup.target = self
-        sttLangPopup.action = #selector(selectSTTLanguage(_:))
-        view.addSubview(sttLangPopup)
-        self.sttLanguagePopup = sttLangPopup
-        yOffset -= rowHeight + 16
-
-        let separatorLine = NSBox()
-        separatorLine.boxType = .separator
-        separatorLine.frame = NSRect(x: padding, y: yOffset - 1, width: view.bounds.width - padding * 2, height: 1)
-        separatorLine.autoresizingMask = [.width]
-        view.addSubview(separatorLine)
-        yOffset -= 14
-
-        yOffset = addSectionHeader("Summarization", to: view, yOffset: yOffset, padding: padding)
-
-        let cpLabel = NSTextField(labelWithString: "Custom prompt")
-        cpLabel.font = NSFont.systemFont(ofSize: 13)
-        cpLabel.sizeToFit()
-        cpLabel.frame = NSRect(x: padding, y: yOffset - rowHeight, width: labelWidth + 80, height: rowHeight)
-        view.addSubview(cpLabel)
-
-        let cpSwitch = NSSwitch(frame: NSRect(x: popupX, y: yOffset - rowHeight, width: 40, height: rowHeight))
-        cpSwitch.target = self
-        cpSwitch.action = #selector(toggleSummaryCustomPrompt(_:))
-        view.addSubview(cpSwitch)
-        self.summaryCustomSwitch = cpSwitch
-        yOffset -= rowHeight + 8
-
-        let cpFieldHeight: CGFloat = 60
-        let cpScrollFrame = NSRect(x: padding, y: yOffset - cpFieldHeight,
-                                   width: view.bounds.width - padding * 2, height: cpFieldHeight)
-        let cpScroll = NSScrollView(frame: cpScrollFrame)
-        cpScroll.autoresizingMask = [.width]
-        cpScroll.borderType = .lineBorder
-        cpScroll.hasVerticalScroller = true
-        let cpText = NSTextView(frame: NSRect(x: 0, y: 0, width: cpScroll.contentSize.width, height: cpFieldHeight))
-        cpText.minSize = NSSize(width: 0, height: cpFieldHeight)
-        cpText.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        cpText.isVerticallyResizable = true
-        cpText.isHorizontallyResizable = false
-        cpText.autoresizingMask = [.width]
-        cpText.textContainerInset = NSSize(width: 4, height: 6)
-        cpText.textContainer?.widthTracksTextView = true
-        cpText.font = NSFont.systemFont(ofSize: 12)
-        cpText.delegate = self
-        cpScroll.documentView = cpText
-        view.addSubview(cpScroll)
-        self.summaryCustomField = cpText
-        yOffset -= cpFieldHeight + 4
-
-        let cpHelp = NSTextField(wrappingLabelWithString:
-            "Added to the built-in summary — it extends it, never replaces it. "
-            + "E.g. “focus on decisions and deadlines, and note who owns each task”.")
-        cpHelp.font = NSFont.systemFont(ofSize: 11)
-        cpHelp.textColor = .secondaryLabelColor
-        cpHelp.frame = NSRect(x: padding, y: yOffset - 30, width: view.bounds.width - padding * 2, height: 30)
-        cpHelp.autoresizingMask = [.width]
-        view.addSubview(cpHelp)
-        yOffset -= 30 + 12
-
-        let summaryModelLabel = NSTextField(labelWithString: "Model")
-        summaryModelLabel.font = NSFont.systemFont(ofSize: 13)
-        summaryModelLabel.sizeToFit()
-        summaryModelLabel.frame = NSRect(x: padding, y: yOffset - rowHeight, width: labelWidth, height: rowHeight)
-        view.addSubview(summaryModelLabel)
-
-        let summaryModelPopup = NSPopUpButton(frame: NSRect(x: popupX, y: yOffset - rowHeight, width: popupWidth, height: rowHeight))
-        for model in Config.summaryModelChoices {
-            summaryModelPopup.addItem(withTitle: model.name)
-            summaryModelPopup.lastItem?.representedObject = model.id
-        }
-        summaryModelPopup.target = self
-        summaryModelPopup.action = #selector(selectSummaryModel(_:))
-        view.addSubview(summaryModelPopup)
-        self.summaryModelPopup = summaryModelPopup
-        yOffset -= rowHeight + 10
-
-        let summaryLangLabel = NSTextField(labelWithString: "Language")
-        summaryLangLabel.font = NSFont.systemFont(ofSize: 13)
-        summaryLangLabel.sizeToFit()
-        summaryLangLabel.frame = NSRect(x: padding, y: yOffset - rowHeight, width: labelWidth, height: rowHeight)
-        view.addSubview(summaryLangLabel)
-
-        let summaryLangPopup = NSPopUpButton(frame: NSRect(x: popupX, y: yOffset - rowHeight, width: popupWidth, height: rowHeight))
-        for lang in Self.summaryLanguages {
-            // lang.code is checked non-nil in the ternary condition
-            // swiftlint:disable:next force_unwrapping
-            let title = lang.code != nil ? "\(lang.name) (\(lang.code!))" : lang.name
-            summaryLangPopup.addItem(withTitle: title)
-            summaryLangPopup.lastItem?.representedObject = lang.code as Any?
-        }
-        summaryLangPopup.target = self
-        summaryLangPopup.action = #selector(selectSummaryLanguage(_:))
-        view.addSubview(summaryLangPopup)
-        self.summaryLanguagePopup = summaryLangPopup
-
-        return view
+        let sttModel = Self.popup(STTModel.allCases.map { ($0.displayName, $0.rawValue) }, target: self, action: #selector(selectSTTModel(_:)))
+        let sttLanguage = Self.popup(SupportedLanguages.all.map { ($0.name, $0.code) }, target: self, action: #selector(selectSTTLanguage(_:)))
+        let summaryModel = Self.popup(Config.summaryModelChoices.map { (Self.shortModelName($0.name), $0.id) },
+                                      target: self, action: #selector(selectSummaryModel(_:)))
+        let summaryLanguage = Self.popup(SupportedLanguages.all.map { ($0.code == nil ? "Same as the call" : $0.name, $0.code) },
+                                         target: self, action: #selector(selectSummaryLanguage(_:)))
+        sttModelPopup = sttModel
+        sttLanguagePopup = sttLanguage
+        summaryModelPopup = summaryModel
+        summaryLanguagePopup = summaryLanguage
+        return SettingsForm.stack([
+            SettingsForm.section("Speech"),
+            SettingsForm.group([
+                SettingsForm.row("Model", detail: "Downloaded once, then works offline.", control: sttModel).view,
+                SettingsForm.row("Language", detail: "Pick one for single-language calls.", control: sttLanguage).view
+            ]),
+            SettingsForm.section("Summary"),
+            SettingsForm.group([
+                SettingsForm.row("Model", control: summaryModel).view,
+                SettingsForm.row("Language", control: summaryLanguage).view,
+                buildCustomPromptRow()
+            ])
+        ], spacing: 8, sectionGap: 20)
     }
 
-    // MARK: - Excluded Apps Tab
+    private func buildCustomPromptRow() -> NSView {
+        let title = NSTextField(labelWithString: "Custom prompt")
+        title.font = .systemFont(ofSize: 13)
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 8
+        scroll.layer?.borderWidth = 1
+        scroll.layer?.borderColor = Palette.separator.cgColor
+        let text = PlaceholderTextView()
+        text.placeholder = "Optional. Leave empty for the built-in summary."
+        text.isVerticallyResizable = true
+        text.isHorizontallyResizable = false
+        text.autoresizingMask = [.width]
+        text.textContainerInset = NSSize(width: 6, height: 8)
+        text.textContainer?.widthTracksTextView = true
+        text.font = .systemFont(ofSize: 13)
+        text.drawsBackground = true
+        text.backgroundColor = .textBackgroundColor
+        text.isRichText = false
+        text.delegate = self
+        scroll.documentView = text
+        summaryCustomField = text
+        let box = NSView()
+        for sub in [title, scroll] as [NSView] {
+            sub.translatesAutoresizingMaskIntoConstraints = false
+            box.addSubview(sub)
+        }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
+            title.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            scroll.heightAnchor.constraint(equalToConstant: 62),
+            scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12)
+        ])
+        return box
+    }
+
+    // MARK: - Excluded apps
 
     private func buildExcludedAppsView() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 460))
-
-        let padding: CGFloat = 20
-        let buttonBarHeight: CGFloat = 26
-
-        let descLabel = NSTextField(wrappingLabelWithString: "Audio from these apps will not trigger recording.")
-        descLabel.font = NSFont.systemFont(ofSize: 12)
-        descLabel.textColor = .secondaryLabelColor
-        descLabel.frame = NSRect(
-            x: padding,
-            y: view.bounds.height - padding - 20,
-            width: view.bounds.width - padding * 2,
-            height: 16
-        )
-        descLabel.autoresizingMask = [.width, .minYMargin]
-        view.addSubview(descLabel)
-
-        let sep = NSBox()
-        sep.boxType = .separator
-        sep.frame = NSRect(x: 0, y: view.bounds.height - padding - 30, width: view.bounds.width, height: 1)
-        sep.autoresizingMask = [.width, .minYMargin]
-        view.addSubview(sep)
-
-        let tableBottom = padding + buttonBarHeight + 6
-        let tableTop = view.bounds.height - padding - 38
-        let scrollView = NSScrollView(frame: NSRect(
-            x: padding,
-            y: tableBottom,
-            width: view.bounds.width - padding * 2,
-            height: tableTop - tableBottom
-        ))
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.hasVerticalScroller = true
-        scrollView.borderType = .noBorder
-        scrollView.drawsBackground = false
-
-        let tableView = NSTableView(frame: scrollView.contentView.bounds)
-        tableView.backgroundColor = .clear
-        tableView.headerView = nil
-        tableView.rowHeight = 28
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.allowsMultipleSelection = false
-
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("app"))
-        column.title = "Application"
-        column.isEditable = false
-        tableView.addTableColumn(column)
-
-        scrollView.documentView = tableView
-        view.addSubview(scrollView)
-        self.excludedAppsTable = tableView
-        self.excludedAppsScrollView = scrollView
-
-        let addButton = NSButton(frame: NSRect(x: padding, y: padding, width: 28, height: buttonBarHeight))
-        addButton.title = "+"
-        addButton.bezelStyle = .roundRect
-        addButton.font = NSFont.systemFont(ofSize: 14, weight: .medium)
-        addButton.target = self
-        addButton.action = #selector(addExcludedApp)
-        view.addSubview(addButton)
-
-        let removeButton = NSButton(frame: NSRect(x: padding + 32, y: padding, width: 28, height: buttonBarHeight))
-        removeButton.title = "−"
-        removeButton.bezelStyle = .roundRect
-        removeButton.font = NSFont.systemFont(ofSize: 16, weight: .light)
-        removeButton.target = self
-        removeButton.action = #selector(removeExcludedApp)
-        removeButton.isEnabled = false
-        view.addSubview(removeButton)
-        self.removeExcludedButton = removeButton
-
-        return view
+        let table = NSTableView()
+        table.style = .plain
+        table.backgroundColor = .clear
+        table.headerView = nil
+        table.rowHeight = 48
+        table.intercellSpacing = .zero
+        table.gridStyleMask = .solidHorizontalGridLineMask
+        table.gridColor = Palette.separator
+        table.dataSource = self
+        table.delegate = self
+        table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("app")))
+        excludedAppsTable = table
+        let group = GroupBoxView()
+        group.layer?.masksToBounds = true
+        table.translatesAutoresizingMaskIntoConstraints = false
+        group.addSubview(table)
+        let height = table.heightAnchor.constraint(equalToConstant: 48)
+        excludedAppsHeight = height
+        NSLayoutConstraint.activate([
+            table.topAnchor.constraint(equalTo: group.topAnchor),
+            table.leadingAnchor.constraint(equalTo: group.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: group.trailingAnchor),
+            table.bottomAnchor.constraint(equalTo: group.bottomAnchor),
+            height
+        ])
+        let add = Self.roundButton("plus", "Add an app", #selector(addExcludedApp), target: self)
+        let remove = Self.roundButton("minus", "Remove the selected app", #selector(removeExcludedApp), target: self)
+        remove.isEnabled = false
+        removeExcludedButton = remove
+        let buttons = NSStackView(views: [add, remove])
+        buttons.spacing = 6
+        return SettingsForm.stack([
+            SettingsForm.note("These apps never start a recording, even when they use the microphone."),
+            group,
+            buttons
+        ], spacing: 8)
     }
 
-    // MARK: - MCP Tab
+    // MARK: - AI agents
 
     private func buildMCPView() -> NSView {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 460))
-
-        let padding: CGFloat = 20
-        let contentWidth = view.bounds.width - padding * 2
-        var yOffset = view.bounds.height - padding
-
-        yOffset = addSectionHeader("MCP Server", to: view, yOffset: yOffset, padding: padding)
-
-        let serverSwitch: NSSwitch
-        (serverSwitch, yOffset) = addToggleRow(
-            "Enable MCP Server", target: self, action: #selector(toggleMCPServer(_:)),
-            to: view, yOffset: yOffset, padding: padding
-        )
-        self.mcpServerSwitch = serverSwitch
-
-        let serverHelp = NSTextField(wrappingLabelWithString:
-            "AI agents connect through this Mac's local MCP endpoint to read transcripts "
-            + "and summaries. When off, nothing is served.")
-        serverHelp.font = NSFont.systemFont(ofSize: 11)
-        serverHelp.textColor = .secondaryLabelColor
-        serverHelp.frame = NSRect(x: padding, y: yOffset - 28, width: contentWidth, height: 28)
-        serverHelp.autoresizingMask = [.width]
-        view.addSubview(serverHelp)
-        yOffset -= 28 + 12
-
-        let agentsSeparator = NSBox()
-        agentsSeparator.boxType = .separator
-        agentsSeparator.frame = NSRect(x: padding, y: yOffset - 1, width: contentWidth, height: 1)
-        agentsSeparator.autoresizingMask = [.width]
-        view.addSubview(agentsSeparator)
-        yOffset -= 14
-
-        yOffset = addSectionHeader("AI Agents", to: view, yOffset: yOffset, padding: padding)
-
-        agentCheckboxes = []
+        let server = makeSwitch(#selector(toggleMCPServer(_:)), "Let AI agents read recordings")
+        mcpServerSwitch = server
+        agentSwitches = []
+        var agentRows: [NSView] = []
         for agent in AgentRegistrar.Agent.allCases {
-            let checkbox = NSButton(checkboxWithTitle: agent.rawValue, target: self, action: #selector(toggleAgent(_:)))
-            checkbox.font = NSFont.systemFont(ofSize: 13)
-            checkbox.frame = NSRect(x: padding, y: yOffset - 22, width: contentWidth, height: 22)
-            view.addSubview(checkbox)
-            agentCheckboxes.append((agent, checkbox))
-            yOffset -= 22 + 4
+            let toggle = makeSwitch(#selector(toggleAgent(_:)), agent.rawValue)
+            let row = SettingsForm.row(agent.rawValue, detail: " ", control: toggle)
+            agentSwitches.append((agent, toggle, row.detail))
+            agentRows.append(row.view)
         }
-
-        let agentsHelp = NSTextField(wrappingLabelWithString:
-            "Checked agents get this Mac's MCP endpoint written into their config; "
-            + "enabling one turns the MCP server on.")
-        agentsHelp.font = NSFont.systemFont(ofSize: 11)
-        agentsHelp.textColor = .secondaryLabelColor
-        agentsHelp.frame = NSRect(x: padding, y: yOffset - 28, width: contentWidth, height: 28)
-        agentsHelp.autoresizingMask = [.width]
-        view.addSubview(agentsHelp)
-        yOffset -= 28 + 12
-
-        let setupSeparator = NSBox()
-        setupSeparator.boxType = .separator
-        setupSeparator.frame = NSRect(x: padding, y: yOffset - 1, width: contentWidth, height: 1)
-        setupSeparator.autoresizingMask = [.width]
-        view.addSubview(setupSeparator)
-        yOffset -= 14
-
-        yOffset = addSectionHeader("Manual Setup", to: view, yOffset: yOffset, padding: padding)
-
-        let rowHeight: CGFloat = 24
-        let copyWidth: CGFloat = 60
+        let copy = NSPopUpButton(frame: .zero, pullsDown: true)
+        copy.addItem(withTitle: "Copy")
         for (index, entry) in MCPServer.setupSnippets(token: "").enumerated() {
-            let label = NSTextField(labelWithString: entry.label)
-            label.font = NSFont.systemFont(ofSize: 13)
-            label.lineBreakMode = .byTruncatingTail
-            label.frame = NSRect(x: padding, y: yOffset - rowHeight,
-                                 width: contentWidth - copyWidth - 8, height: rowHeight)
-            view.addSubview(label)
-
-            let copyButton = NSButton(title: "Copy", target: self, action: #selector(copyMCPSnippet(_:)))
-            copyButton.bezelStyle = .roundRect
-            copyButton.font = NSFont.systemFont(ofSize: 12)
-            copyButton.frame = NSRect(x: padding + contentWidth - copyWidth, y: yOffset - rowHeight,
-                                      width: copyWidth, height: rowHeight)
-            copyButton.tag = index
-            view.addSubview(copyButton)
-            yOffset -= rowHeight + 6
+            copy.addItem(withTitle: entry.label)
+            copy.lastItem?.tag = index
+            copy.lastItem?.target = self
+            copy.lastItem?.action = #selector(copyMCPSnippet(_:))
         }
-
-        let setupHelp = NSTextField(wrappingLabelWithString: "For agents not listed above.")
-        setupHelp.font = NSFont.systemFont(ofSize: 11)
-        setupHelp.textColor = .secondaryLabelColor
-        setupHelp.frame = NSRect(x: padding, y: yOffset - 16, width: contentWidth, height: 16)
-        setupHelp.autoresizingMask = [.width]
-        view.addSubview(setupHelp)
-
-        return view
+        copy.setAccessibilityLabel("Copy setup")
+        let endpoint = SettingsForm.row("Endpoint and token", detail: "http://127.0.0.1:\(MCPServer.port)/mcp", control: copy)
+        endpoint.detail.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        return SettingsForm.stack([
+            SettingsForm.group([
+                SettingsForm.row("Let AI agents read recordings",
+                                 detail: "Lets AI agents on this Mac read your transcripts and summaries. "
+                                     + "An agent may send what it reads to its AI provider.",
+                                 control: server).view
+            ]),
+            SettingsForm.section("Connected agents"),
+            SettingsForm.group(agentRows),
+            SettingsForm.note("Turning one on writes this Mac\u{2019}s endpoint into that agent\u{2019}s config."),
+            SettingsForm.section("Other agents"),
+            SettingsForm.group([endpoint.view])
+        ], spacing: 8, sectionGap: 20)
     }
 
     // MARK: - Helpers
 
-    @discardableResult
-    private func addSectionHeader(_ title: String, to view: NSView, yOffset: CGFloat, padding: CGFloat) -> CGFloat {
-        let label = NSTextField(labelWithString: title.uppercased())
-        label.font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .secondaryLabelColor
-        label.sizeToFit()
-        label.frame = NSRect(
-            x: padding,
-            y: yOffset - 18,
-            width: view.bounds.width - padding * 2,
-            height: 18
-        )
-        label.autoresizingMask = [.width]
-        view.addSubview(label)
-        return yOffset - 18 - 8
-    }
-
-    private func addToggleRow( // swiftlint:disable:this function_parameter_count — layout helper, all params needed
-        _ title: String, target: AnyObject, action: Selector,
-        to view: NSView, yOffset: CGFloat, padding: CGFloat
-    ) -> (NSSwitch, CGFloat) {
-        let rowHeight: CGFloat = 26
-        let contentWidth = view.bounds.width - padding * 2
-
-        let label = NSTextField(labelWithString: title)
-        label.font = NSFont.systemFont(ofSize: 13)
-        label.autoresizingMask = []
-        label.sizeToFit()
-
+    private func makeSwitch(_ action: Selector, _ label: String) -> NSSwitch {
         let toggle = NSSwitch()
-        toggle.target = target
+        toggle.target = self
         toggle.action = action
-        toggle.controlSize = .regular
-        toggle.setAccessibilityLabel(title)
-        toggle.autoresizingMask = []
-        toggle.sizeToFit()
-
-        let toggleWidth = toggle.fittingSize.width
-        let toggleHeight = toggle.fittingSize.height
-        let labelY = yOffset - rowHeight + (rowHeight - label.frame.height) / 2
-        let toggleY = yOffset - rowHeight + (rowHeight - toggleHeight) / 2
-
-        label.frame = NSRect(x: padding, y: labelY, width: contentWidth - toggleWidth - 8, height: label.frame.height)
-        toggle.frame = NSRect(x: padding + contentWidth - toggleWidth, y: toggleY, width: toggleWidth, height: toggleHeight)
-
-        let click = NSClickGestureRecognizer(target: toggle, action: #selector(NSSwitch.performClick(_:)))
-        label.addGestureRecognizer(click)
-
-        view.addSubview(label)
-        view.addSubview(toggle)
-
-        return (toggle, yOffset - rowHeight - 8)
+        toggle.setAccessibilityLabel(label)
+        return toggle
     }
 
-    // MARK: - Value Loading
+    private static func popup(_ items: [(String, String?)], target: AnyObject, action: Selector) -> NSPopUpButton {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for (title, value) in items {
+            popup.addItem(withTitle: title)
+            popup.lastItem?.representedObject = value
+        }
+        popup.target = target
+        popup.action = action
+        return popup
+    }
+
+    private static func shortModelName(_ name: String) -> String {
+        guard let paren = name.firstIndex(of: "(") else { return name }
+        return name[..<paren].trimmingCharacters(in: .whitespaces)
+    }
+
+    static func styleSecondary(_ button: NSButton) {
+        button.bezelStyle = .push
+        if #available(macOS 26.0, *) { button.bezelStyle = .glass }
+    }
+
+    private static func roundButton(_ symbol: String, _ label: String, _ action: Selector, target: AnyObject) -> NSButton {
+        let button = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage(),
+                              target: target, action: action)
+        button.bezelStyle = .circular
+        button.toolTip = label
+        return button
+    }
 
     private func selectPopupItem(_ popup: NSPopUpButton?, matching value: String?) {
         guard let popup else { return }
-        for i in 0..<popup.numberOfItems {
-            let itemValue = popup.item(at: i)?.representedObject as? String
-            if itemValue == value {
-                popup.selectItem(at: i)
-                return
-            }
+        for index in 0..<popup.numberOfItems where popup.item(at: index)?.representedObject as? String == value {
+            popup.selectItem(at: index)
+            return
         }
     }
 
     private func reloadValues() {
         guard let app else { return }
         let config = app.config
-
         launchAtLoginSwitch?.state = SMAppService.mainApp.status == .enabled ? .on : .off
         autoUpdateSwitch?.state = (app.autoUpdater?.automaticallyChecksForUpdates ?? true) ? .on : .off
-        if let popup = autoCleanPopup {
-            for i in 0..<popup.numberOfItems {
-                if let days = popup.item(at: i)?.representedObject as? Int, days == config.autoCleanAudioDays {
-                    popup.selectItem(at: i)
-                    break
-                }
-            }
+        preventSleepSwitch?.state = config.preventSleepWhileProcessing ? .on : .off
+        if let popup = autoCleanPopup,
+           let index = (0..<popup.numberOfItems).first(where: { popup.item(at: $0)?.representedObject as? Int == config.autoCleanAudioDays }) {
+            popup.selectItem(at: index)
         }
         refreshSystemAudioTest()
         keepWAVSwitch?.state = config.keepWAVFiles ? .on : .off
         saveSummaryDebugSwitch?.state = config.saveSummaryDebug ? .on : .off
-
         mcpServerSwitch?.state = config.mcpServerEnabled ? .on : .off
-        for (agent, checkbox) in agentCheckboxes {
+        for (agent, toggle, detail) in agentSwitches {
             let installed = agentRegistrar.isInstalled(agent)
-            checkbox.isEnabled = installed
-            checkbox.title = installed ? agent.rawValue : agent.rawValue + " (not installed)"
-            checkbox.state = agentRegistrar.isRegistered(agent) ? .on : .off
+            toggle.isEnabled = installed
+            toggle.state = agentRegistrar.isRegistered(agent) ? .on : .off
+            detail.stringValue = installed ? "" : "Not installed"
+            detail.isHidden = installed
         }
-
         selectPopupItem(sttModelPopup, matching: config.sttModel.rawValue)
         selectPopupItem(sttLanguagePopup, matching: config.sttLanguage)
-        let isCustom = config.summaryPrompt == .custom
-        summaryCustomSwitch?.state = isCustom ? .on : .off
-        summaryCustomField?.string = config.summaryCustomPrompt ?? ""
-        summaryCustomField?.isEditable = isCustom
-        summaryCustomField?.textColor = isCustom ? .labelColor : .disabledControlTextColor
+        if let field = summaryCustomField, window?.firstResponder !== field {
+            field.string = config.summaryPrompt == .custom ? (config.summaryCustomPrompt ?? "") : ""
+        }
         selectPopupItem(summaryModelPopup, matching: config.summaryModel)
         selectPopupItem(summaryLanguagePopup, matching: config.summaryLanguage)
     }
@@ -706,6 +399,7 @@ public final class SettingsViewController: NSObject {
         guard let app else { return }
         excludedAppsEntries = app.blacklist.allEntries()
         excludedAppsTable?.reloadData()
+        excludedAppsHeight?.constant = CGFloat(max(1, excludedAppsEntries.count)) * 48
         updateRemoveButton()
     }
 
@@ -714,27 +408,23 @@ public final class SettingsViewController: NSObject {
         removeExcludedButton?.isEnabled = row >= 0 && row < excludedAppsEntries.count
     }
 
-    // MARK: - Static Data
-
-    private static let languages: [SupportedLanguages.Entry] = SupportedLanguages.all
-
-    private static let summaryLanguages: [SupportedLanguages.Entry] = SupportedLanguages.all
-
-    // MARK: - Actions — General
+    // MARK: - Actions
 
     @objc private func toggleLaunchAtLogin() {
         if SMAppService.mainApp.status == .enabled {
             try? SMAppService.mainApp.unregister()
-            launchAtLoginSwitch?.state = .off
         } else {
             try? SMAppService.mainApp.register()
-            launchAtLoginSwitch?.state = .on
         }
+        launchAtLoginSwitch?.state = SMAppService.mainApp.status == .enabled ? .on : .off
     }
 
     @objc private func toggleAutoUpdate() {
-        let enabled = autoUpdateSwitch?.state == .on
-        app?.autoUpdater?.automaticallyChecksForUpdates = enabled
+        app?.autoUpdater?.automaticallyChecksForUpdates = autoUpdateSwitch?.state == .on
+    }
+
+    @objc private func togglePreventSleep() {
+        app?.setPreventSleepWhileProcessing(preventSleepSwitch?.state == .on)
     }
 
     @objc private func selectAutoClean(_ sender: NSPopUpButton) {
@@ -743,46 +433,45 @@ public final class SettingsViewController: NSObject {
     }
 
     @objc private func toggleKeepWAV() {
-        let current = keepWAVSwitch?.state == .on
-        app?.setKeepWAVFiles(current)
+        app?.setKeepWAVFiles(keepWAVSwitch?.state == .on)
     }
 
     @objc private func toggleSaveSummaryDebug() {
-        let current = saveSummaryDebugSwitch?.state == .on
-        app?.setSaveSummaryDebug(current)
+        app?.setSaveSummaryDebug(saveSummaryDebugSwitch?.state == .on)
     }
-
-    // MARK: - Actions — System audio test
 
     private func refreshSystemAudioTest() {
         let record = ConfigStore.loadSystemAudioTest()
-        systemAudioStatusLabel?.stringValue = SystemAudioTest.statusText(record)
-        systemAudioStatusLabel?.textColor = SystemAudioTest.shouldSuggest(record) ? .systemOrange : .labelColor
+        systemAudioStatusLabel?.stringValue = Self.audioStatus(SystemAudioTest.statusText(record))
+        systemAudioStatusLabel?.textColor = SystemAudioTest.shouldSuggest(record) ? .controlAccentColor : .secondaryLabelColor
         let canRun = (app?.canTestSystemAudio ?? false) && !systemAudioTestInFlight
         systemAudioTestButton?.isEnabled = canRun
-        systemAudioTestButton?.toolTip = canRun ? nil : "Not available during a call or recording"
+        systemAudioTestButton?.toolTip = canRun ? "Plays a short tone and checks that it is captured" : "Not available during a call or recording"
     }
 
-    /// Returns at once; the test runs off the main thread and updates the label when done.
+    static func audioStatus(_ text: String) -> String {
+        let prefix = "System audio: "
+        let body = text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
+        return body.prefix(1).uppercased() + body.dropFirst()
+    }
+
     @objc private func testSystemAudio() {
         guard let app else { return }
         systemAudioTestInFlight = true
         systemAudioTestButton?.isEnabled = false
-        systemAudioStatusLabel?.stringValue = "System audio: testing… (a short tone plays)"
-        systemAudioStatusLabel?.textColor = .labelColor
+        systemAudioStatusLabel?.stringValue = "Testing\u{2026} a short tone plays"
+        systemAudioStatusLabel?.textColor = .secondaryLabelColor
         app.testSystemAudio { [weak self] record in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.systemAudioTestInFlight = false
                 self.refreshSystemAudioTest()
                 if record == nil {
-                    self.systemAudioStatusLabel?.stringValue = "System audio: not tested, a call or recording is active"
+                    self.systemAudioStatusLabel?.stringValue = "Not tested, a call or recording is active"
                 }
             }
         }
     }
-
-    // MARK: - Actions — MCP
 
     @objc private func toggleMCPServer(_ sender: NSSwitch) {
         let enable = sender.state == .on
@@ -793,16 +482,15 @@ public final class SettingsViewController: NSObject {
         app?.setMCPServerEnabled(enable)
     }
 
-    @objc private func copyMCPSnippet(_ sender: NSButton) {
+    @objc private func copyMCPSnippet(_ sender: NSMenuItem) {
         let snippets = MCPServer.setupSnippets
         guard sender.tag >= 0, sender.tag < snippets.count else { return }
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(snippets[sender.tag].snippet, forType: .string)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(snippets[sender.tag].snippet, forType: .string)
     }
 
-    @objc private func toggleAgent(_ sender: NSButton) {
-        guard let agent = agentCheckboxes.first(where: { $0.checkbox === sender })?.agent else { return }
+    @objc private func toggleAgent(_ sender: NSSwitch) {
+        guard let agent = agentSwitches.first(where: { $0.toggle === sender })?.agent else { return }
         let register = sender.state == .on
         if register, !StatusBarController.confirmMCPPrivacyNotice() {
             sender.state = .off
@@ -819,8 +507,6 @@ public final class SettingsViewController: NSObject {
         }
     }
 
-    // MARK: - Actions — Recognition
-
     @objc private func selectSTTModel(_ sender: NSPopUpButton) {
         guard let rawValue = sender.selectedItem?.representedObject as? String,
               let model = STTModel(rawValue: rawValue) else { return }
@@ -828,15 +514,7 @@ public final class SettingsViewController: NSObject {
     }
 
     @objc private func selectSTTLanguage(_ sender: NSPopUpButton) {
-        let code = sender.selectedItem?.representedObject as? String
-        app?.setSTTLanguage(code)
-    }
-
-    @objc private func toggleSummaryCustomPrompt(_ sender: NSSwitch) {
-        let on = sender.state == .on
-        app?.setSummaryPrompt(on ? .custom : .meetingSummary)
-        summaryCustomField?.isEditable = on
-        summaryCustomField?.textColor = on ? .labelColor : .disabledControlTextColor
+        app?.setSTTLanguage(sender.selectedItem?.representedObject as? String)
     }
 
     @objc private func selectSummaryModel(_ sender: NSPopUpButton) {
@@ -845,11 +523,8 @@ public final class SettingsViewController: NSObject {
     }
 
     @objc private func selectSummaryLanguage(_ sender: NSPopUpButton) {
-        let code = sender.selectedItem?.representedObject as? String
-        app?.setSummaryLanguage(code)
+        app?.setSummaryLanguage(sender.selectedItem?.representedObject as? String)
     }
-
-    // MARK: - Actions — Excluded Apps
 
     @objc private func addExcludedApp() {
         let panel = NSOpenPanel()
@@ -859,24 +534,13 @@ public final class SettingsViewController: NSObject {
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.prompt = "Exclude"
-        panel.message = "Choose an app to exclude from recording"
-
+        panel.message = "Choose an app that should never start a recording"
         guard let win = view.window else { return }
         panel.beginSheetModal(for: win) { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
-
-            let bundleID: String
-            if let bundle = Bundle(url: url) {
-                bundleID = bundle.bundleIdentifier ?? url.deletingPathExtension().lastPathComponent
-            } else {
-                bundleID = url.deletingPathExtension().lastPathComponent
-            }
-            let name = url.deletingPathExtension().lastPathComponent
-            self?.app?.addToBlacklist(bundleID: bundleID, name: name)
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                self?.reloadExcludedApps()
-            }
+            let bundleID = Bundle(url: url)?.bundleIdentifier ?? url.deletingPathExtension().lastPathComponent
+            self?.app?.addToBlacklist(bundleID: bundleID, name: url.deletingPathExtension().lastPathComponent)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self?.reloadExcludedApps() }
         }
     }
 
@@ -884,66 +548,263 @@ public final class SettingsViewController: NSObject {
         guard let table = excludedAppsTable else { return }
         let row = table.selectedRow
         guard row >= 0, row < excludedAppsEntries.count else { return }
-        let bundleID = excludedAppsEntries[row].bundleID
-        app?.removeFromBlacklist(bundleID: bundleID)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            self?.reloadExcludedApps()
-        }
+        app?.removeFromBlacklist(bundleID: excludedAppsEntries[row].bundleID)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.reloadExcludedApps() }
+    }
+
+    @objc private func toolbarSectionClicked(_ sender: NSToolbarItem) {
+        guard let section = Section.allCases.first(where: { $0.toolbarID == sender.itemIdentifier }) else { return }
+        showSection(section)
+        reloadValues()
     }
 }
 
-// MARK: - NSTableViewDataSource / NSTableViewDelegate
+// MARK: - Toolbar
+
+extension SettingsViewController: NSToolbarDelegate {
+    public func toolbar(_: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+                        willBeInsertedIntoToolbar _: Bool) -> NSToolbarItem? {
+        guard let section = Section.allCases.first(where: { $0.toolbarID == itemIdentifier }) else { return nil }
+        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+        item.label = section.title
+        item.image = NSImage(systemSymbolName: section.symbol, accessibilityDescription: section.title)
+        item.target = self
+        item.action = #selector(toolbarSectionClicked(_:))
+        return item
+    }
+
+    public func toolbarDefaultItemIdentifiers(_: NSToolbar) -> [NSToolbarItem.Identifier] {
+        Section.allCases.map(\.toolbarID)
+    }
+
+    public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+
+    public func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+        toolbarDefaultItemIdentifiers(toolbar)
+    }
+}
+
+// MARK: - Excluded apps table
 
 extension SettingsViewController: NSTableViewDataSource, NSTableViewDelegate {
-    public func numberOfRows(in tableView: NSTableView) -> Int {
-        tableView === sectionsTable ? Section.allCases.count : excludedAppsEntries.count
+    public func numberOfRows(in _: NSTableView) -> Int {
+        max(1, excludedAppsEntries.count)
     }
 
-    public func tableView(_ tableView: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
-        guard tableView === sectionsTable else {
-            let entry = excludedAppsEntries[row]
-            let cell = NSTextField(labelWithString: entry.name)
-            cell.font = NSFont.systemFont(ofSize: 13)
-            cell.textColor = .labelColor
-            return cell
+    public func tableView(_: NSTableView, viewFor _: NSTableColumn?, row: Int) -> NSView? {
+        guard row < excludedAppsEntries.count else {
+            return ExcludedAppCell(name: "No excluded apps", icon: nil, placeholder: true)
         }
-        guard let section = Section(rawValue: row) else { return nil }
-        let cell = NSTableCellView()
-        let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: section.symbol, accessibilityDescription: nil)
-        let label = NSTextField(labelWithString: section.title)
-        label.font = Typography.control
-        cell.imageView = icon
-        cell.textField = label
-        for sub in [icon, label] as [NSView] {
-            sub.translatesAutoresizingMaskIntoConstraints = false
-            cell.addSubview(sub)
-        }
-        NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: Spacing.xsmall),
-            icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: Spacing.small),
-            label.trailingAnchor.constraint(equalTo: cell.trailingAnchor),
-            label.centerYAnchor.constraint(equalTo: cell.centerYAnchor)
-        ])
-        return cell
+        let entry = excludedAppsEntries[row]
+        let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: entry.bundleID)
+            .map { NSWorkspace.shared.icon(forFile: $0.path) }
+        return ExcludedAppCell(name: entry.name, icon: icon, placeholder: false)
     }
 
-    public func tableViewSelectionDidChange(_ notification: Notification) {
-        guard notification.object as? NSTableView === sectionsTable else {
-            updateRemoveButton()
-            return
-        }
-        guard let section = Section(rawValue: sectionsTable.selectedRow), section != activeSection else { return }
-        showSection(section)
-        reloadValues()
+    public func tableView(_: NSTableView, rowViewForRow _: Int) -> NSTableRowView? {
+        FlatSelectionRowView()
+    }
+
+    public func tableView(_: NSTableView, shouldSelectRow row: Int) -> Bool {
+        row < excludedAppsEntries.count
+    }
+
+    public func tableViewSelectionDidChange(_: Notification) {
+        updateRemoveButton()
     }
 }
 
 extension SettingsViewController: NSTextViewDelegate {
     public func textDidChange(_ notification: Notification) {
         guard let textView = notification.object as? NSTextView, textView === summaryCustomField else { return }
-        app?.setSummaryCustomPrompt(textView.string)
+        let isCustom = !textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        app?.setSummaryCustomPrompt(isCustom ? textView.string : nil)
+        if isCustom != (app?.config.summaryPrompt == .custom) {
+            app?.setSummaryPrompt(isCustom ? .custom : .meetingSummary)
+        }
+    }
+}
+
+// MARK: - Form building
+
+enum SettingsForm {
+    struct Row {
+        let view: NSView
+        let detail: NSTextField
+    }
+
+    static func row(_ title: String, detail: String? = nil, control: NSView) -> Row {
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 13)
+        let detailLabel = NSTextField(wrappingLabelWithString: detail ?? "")
+        detailLabel.font = .systemFont(ofSize: 11)
+        detailLabel.textColor = .secondaryLabelColor
+        detailLabel.isHidden = detail == nil
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let text = NSStackView(views: [titleLabel, detailLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        let row = NSView()
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        for view in [text, control] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            text.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            text.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor, constant: 8),
+            text.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            control.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 16),
+            control.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            control.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        return Row(view: row, detail: detailLabel)
+    }
+
+    static func group(_ rows: [NSView]) -> NSView {
+        let box = GroupBoxView()
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 0
+        for (index, row) in rows.enumerated() {
+            if index > 0 { stack.addArrangedSubview(hairline()) }
+            stack.addArrangedSubview(row)
+        }
+        for view in stack.arrangedSubviews {
+            view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: box.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12)
+        ])
+        return box
+    }
+
+    static func hairline() -> NSView {
+        let line = NSBox()
+        line.boxType = .custom
+        line.borderWidth = 0
+        line.fillColor = Palette.separator
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return line
+    }
+
+    static func section(_ title: String) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.font = Typography.sectionHeader
+        label.textColor = .tertiaryLabelColor
+        return label
+    }
+
+    static func note(_ text: String) -> NSView {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        return label
+    }
+
+    static func stack(_ views: [NSView], spacing: CGFloat = 16, sectionGap: CGFloat? = nil) -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = spacing
+        for (index, view) in views.enumerated() {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            stack.addArrangedSubview(view)
+            if !(view is NSStackView) || views.count == 1 {
+                view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+            if let sectionGap, index + 1 < views.count, views[index + 1] is NSTextField,
+               (views[index + 1] as? NSTextField)?.font == Typography.sectionHeader {
+                stack.setCustomSpacing(sectionGap, after: view)
+            }
+        }
+        return stack
+    }
+}
+
+private final class PlaceholderTextView: NSTextView {
+    var placeholder = ""
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard string.isEmpty else { return }
+        let origin = NSPoint(x: textContainerInset.width + (textContainer?.lineFragmentPadding ?? 0), y: textContainerInset.height)
+        NSAttributedString(string: placeholder, attributes: [
+            .font: font ?? .systemFont(ofSize: 13), .foregroundColor: NSColor.placeholderTextColor
+        ]).draw(at: origin)
+    }
+}
+
+private final class ExcludedAppCell: NSTableCellView {
+    init(name: String, icon: NSImage?, placeholder: Bool) {
+        super.init(frame: .zero)
+        let label = NSTextField(labelWithString: name)
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = placeholder ? .tertiaryLabelColor : .labelColor
+        textField = label
+        let image = NSImageView()
+        image.image = icon ?? Self.letterTile(name)
+        image.isHidden = placeholder
+        imageView = image
+        for view in [image, label] as [NSView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            image.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            image.centerYAnchor.constraint(equalTo: centerYAnchor),
+            image.widthAnchor.constraint(equalToConstant: 24),
+            image.heightAnchor.constraint(equalToConstant: 24),
+            label.leadingAnchor.constraint(equalTo: placeholder ? leadingAnchor : image.trailingAnchor, constant: placeholder ? 12 : 10),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder _: NSCoder) {
+        fatalError("ExcludedAppCell is built in code only")
+    }
+
+    private static func letterTile(_ name: String) -> NSImage {
+        let color = BrandColors.speakerColor(nil, index: name.unicodeScalars.reduce(0) { $0 + Int($1.value) })
+        let letter = String(name.prefix(1)).uppercased()
+        return NSImage(size: NSSize(width: 24, height: 24), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
+            let text = NSAttributedString(string: letter, attributes: [
+                .font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: NSColor.white
+            ])
+            let size = text.size()
+            text.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
+            return true
+        }
+    }
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { textField?.textColor = backgroundStyle == .emphasized ? .white : .labelColor }
+    }
+}
+
+private final class FlatSelectionRowView: NSTableRowView {
+    override var isEmphasized: Bool {
+        get { true }
+        set { _ = newValue }
+    }
+
+    override func drawSelection(in _: NSRect) {
+        Palette.accent.setFill()
+        bounds.fill()
     }
 }

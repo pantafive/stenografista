@@ -1,11 +1,11 @@
-import Foundation
+import AppKit
 
 // MARK: - RecordingContentCache
 
 public enum RecordingContentCache {
     // MARK: - Storage
 
-    private static var contentCache: [String: String] = [:]
+    private static var contentCache: [String: DetailContent] = [:]
     private static var cacheOrder: [String] = []
     private static let cacheMaxEntries = 30
 
@@ -17,7 +17,7 @@ public enum RecordingContentCache {
 
     // MARK: - Get / Set
 
-    static func set(_ value: String, forKey key: String) {
+    static func set(_ value: DetailContent, forKey key: String) {
         assert(Thread.isMainThread)
         if contentCache[key] != nil {
             cacheOrder.removeAll { $0 == key }
@@ -29,7 +29,7 @@ public enum RecordingContentCache {
         cacheOrder.append(key)
     }
 
-    static func get(forKey key: String) -> String? {
+    static func get(forKey key: String) -> DetailContent? {
         assert(Thread.isMainThread)
         guard let value = contentCache[key] else { return nil }
         cacheOrder.removeAll { $0 == key }
@@ -42,7 +42,7 @@ public enum RecordingContentCache {
     static func invalidate(for path: String? = nil) {
         assert(Thread.isMainThread)
         if let path {
-            for tab in 0...2 {
+            for tab in 0...1 {
                 let k = key(for: path, tab: tab)
                 contentCache.removeValue(forKey: k)
                 cacheOrder.removeAll { $0 == k }
@@ -124,7 +124,7 @@ enum SpeakerNameResolver {
                 if let name = hostName {
                     personName = name
                 }
-                personColor = BrandColors.accent.hexString
+                personColor = registry?.allSpeakers().first(where: \.isHost)?.color ?? BrandColors.speakerPalette[0]
             }
 
             if let registry,
@@ -160,7 +160,8 @@ enum SpeakerNameResolver {
 
         if result["Host"] == nil, let hostName {
             result["Host"] = SpeakerInfo(
-                displayName: hostName, color: BrandColors.accent.hexString, confidence: nil
+                displayName: hostName,
+                color: registry?.allSpeakers().first(where: \.isHost)?.color ?? BrandColors.speakerPalette[0], confidence: nil
             )
         }
 
@@ -178,14 +179,14 @@ enum RecordingTabRenderer {
         terminal: RecordingMetadata.ProcessingStatus.Terminal? = nil,
         terminalReason: String? = nil,
         waitingForMemory: Bool = false
-    ) -> String {
+    ) -> DetailContent {
         guard hasSummary else {
             switch terminal {
             case .noSpeech:
                 return emptyState(terminalReason ?? "No speech detected in this recording.")
             case .failed:
                 return emptyState((terminalReason ?? "Summarization failed.")
-                    + "\nClick Re-summarize to retry, or pick a smaller model in Settings.")
+                    + "\nChoose Summarize Again\u{2026} in Info to retry, or pick a smaller model in Settings.")
             case .none:
                 break
             }
@@ -195,12 +196,12 @@ enum RecordingTabRenderer {
             if pipelineQueuedThis || waitingForMemory {
                 return emptyState("Waiting for memory.\nWill summarize automatically when memory frees.")
             }
-            return emptyState("No summary available.\nClick Re-summarize to generate one.")
+            return emptyState("No summary available.\nChoose Summarize Again\u{2026} in Info to generate one.")
         }
         guard let raw = try? String(contentsOfFile: summaryPath, encoding: .utf8) else {
             return emptyState("Failed to load summary.")
         }
-        return HTMLRenderer.wrapInHTMLPage(HTMLRenderer.render(raw))
+        return DetailText.summary(raw)
     }
 
     static func renderTranscriptTab(
@@ -208,29 +209,17 @@ enum RecordingTabRenderer {
         speakerNames: [String: String]? = nil,
         speakerColors: [String: String]? = nil,
         pipelineProcessingThis: Bool = false
-    ) -> String {
+    ) -> DetailContent {
         guard hasTranscript else {
-            if pipelineProcessingThis {
-                return emptyState("Processing in progress\u{2026}")
-            }
-            return emptyState("No transcript yet.")
+            return emptyState(pipelineProcessingThis ? "Processing in progress\u{2026}" : "No transcript yet.")
         }
-        return HTMLRenderer.wrapInHTMLPage(
-            TranscriptRenderer.render(from: transcriptPath, speakerNames: speakerNames, speakerColors: speakerColors)
-        )
+        guard let result = try? SRTParser.parse(contentsOf: transcriptPath) else {
+            return emptyState("Failed to parse transcript.")
+        }
+        return DetailText.transcript(result.segments, names: speakerNames, colors: speakerColors)
     }
 
-    static func renderMetaTab(metadata: RecordingMetadata?, date: Date? = nil) -> String {
-        guard var meta = metadata else {
-            return emptyState("No metadata available.")
-        }
-        if let date { meta.createdAt = date }
-        return HTMLRenderer.wrapInHTMLPage(MetadataRenderer.render(meta))
-    }
-
-    static func emptyState(_ text: String) -> String {
-        HTMLRenderer.wrapInHTMLPage(
-            "<div class=\"empty-state\">\(HTMLRenderer.escapeHTML(text))</div>"
-        )
+    static func emptyState(_ text: String) -> DetailContent {
+        DetailText.message(text)
     }
 }

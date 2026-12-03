@@ -5,7 +5,7 @@ final class AboutViewController: NSObject {
 
     private func buildView() -> NSView {
         let icon = NSImageView()
-        icon.image = NSImage(named: NSImage.applicationIconName)
+        icon.image = BrandMark.image ?? NSImage(named: NSImage.applicationIconName)
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.widthAnchor.constraint(equalToConstant: 64).isActive = true
         icon.heightAnchor.constraint(equalToConstant: 64).isActive = true
