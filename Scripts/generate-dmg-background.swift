@@ -57,15 +57,15 @@ ctx.strokePath()
 
 let glowCenter = CGPoint(x: w / 2, y: h / 2 - 10)
 let glowColors = [
-    CGColor(red: 1.0, green: 0.42, blue: 0.21, alpha: 0.10),
-    CGColor(red: 1.0, green: 0.42, blue: 0.21, alpha: 0.0)
+    CGColor(red: 1.0, green: 0.31, blue: 0.545, alpha: 0.10),
+    CGColor(red: 1.0, green: 0.31, blue: 0.545, alpha: 0.0)
 ] as CFArray
 if let glowGrad = CGGradient(colorsSpace: colorSpace, colors: glowColors, locations: [0.0, 1.0]) {
     ctx.drawRadialGradient(glowGrad, startCenter: glowCenter, startRadius: 0,
                            endCenter: glowCenter, endRadius: 200, options: [])
 }
 
-let circleColor = CGColor(red: 1.0, green: 0.42, blue: 0.21, alpha: 0.04)
+let circleColor = CGColor(red: 1.0, green: 0.31, blue: 0.545, alpha: 0.04)
 ctx.setFillColor(circleColor)
 ctx.fillEllipse(in: CGRect(x: -40, y: -40, width: 200, height: 200))
 ctx.fillEllipse(in: CGRect(x: w - 120, y: h - 120, width: 180, height: 180))
@@ -102,7 +102,7 @@ let arrowY: CGFloat = h / 2 + 5
 let arrowStartX: CGFloat = 230
 let arrowEndX: CGFloat = 430
 let arrowHeadLen: CGFloat = 16
-let arrowColor = CGColor(red: 1.0, green: 0.42, blue: 0.21, alpha: 0.30)
+let arrowColor = CGColor(red: 1.0, green: 0.31, blue: 0.545, alpha: 0.30)
 
 ctx.setStrokeColor(arrowColor)
 ctx.setLineWidth(2.0)
@@ -124,11 +124,15 @@ if FileManager.default.fileExists(atPath: logoPath),
    let logoURL = CFURLCreateWithFileSystemPath(nil, logoPath as CFString, .cfurlposixPathStyle, false),
    let logoSource = CGImageSourceCreateWithURL(logoURL, nil),
    let logoImage = CGImageSourceCreateImageAtIndex(logoSource, 0, nil) {
-    let logoH: CGFloat = 70
+    let logoH: CGFloat = 64
     let logoW = logoH * CGFloat(logoImage.width) / CGFloat(logoImage.height)
     let logoX = (w - logoW) / 2
-    let logoY: CGFloat = 15
-    ctx.draw(logoImage, in: CGRect(x: logoX, y: logoY, width: logoW, height: logoH))
+    let logoY: CGFloat = 18
+    ctx.saveGState()
+    ctx.translateBy(x: 0, y: logoY + logoH)
+    ctx.scaleBy(x: 1, y: -1)
+    ctx.draw(logoImage, in: CGRect(x: logoX, y: 0, width: logoW, height: logoH))
+    ctx.restoreGState()
 }
 
 drawText("Stenografista",

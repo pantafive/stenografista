@@ -448,8 +448,6 @@ public final class StatusBarController: NSObject {
 
     // MARK: - Status Bar Icon
 
-    private static let brandOrange = NSColor(red: 1.0, green: 0.42, blue: 0.21, alpha: 1.0)
-
     private static func loadStatusBarIcon() -> NSImage? {
         guard let url = Bundle.main.url(forResource: "statusbar-icon-idle@2x", withExtension: "png") else { return nil }
         guard let image = NSImage(contentsOf: url) else { return nil }
@@ -459,24 +457,12 @@ public final class StatusBarController: NSObject {
     }
 
     private static func makeRecordingIcon() -> NSImage {
-        guard let base = loadStatusBarIcon() else {
+        guard let url = Bundle.main.url(forResource: "statusbar-icon-recording@2x", withExtension: "png"),
+              let image = NSImage(contentsOf: url) else {
             return NSImage(size: NSSize(width: 18, height: 18))
         }
-        let size = base.size
-        let image = NSImage(size: size, flipped: false) { rect in
-            base.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
-            NSColor.white.setFill()
-            rect.fill(using: .sourceAtop)
-            let dotRadius: CGFloat = 3
-            let cx = size.width / 2
-            let cy = size.height / 2
-            let dotRect = NSRect(x: cx - dotRadius, y: cy - dotRadius,
-                                 width: dotRadius * 2, height: dotRadius * 2)
-            brandOrange.setFill()
-            NSBezierPath(ovalIn: dotRect).fill()
-            return true
-        }
         image.isTemplate = false
+        image.size = NSSize(width: 18, height: 18)
         return image
     }
 
