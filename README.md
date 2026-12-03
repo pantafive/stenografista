@@ -1,3 +1,5 @@
+<img src="https://stenografista.com/favicon.svg" alt="Stenografista logo" width="96">
+
 # Stenografista
 
 A macOS app that records your calls and turns them into searchable transcripts and summaries on your Mac. It notices when a call starts in any app, asks before recording, keeps your voice and the other side on separate tracks, then transcribes, labels speakers and writes a summary with local models.
