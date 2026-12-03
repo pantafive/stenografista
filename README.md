@@ -89,3 +89,5 @@ make install   # copy to /Applications and launch
 ```
 
 Without a signing identity the bundle is signed ad hoc.
+
+<!-- ci probe -->
