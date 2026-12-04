@@ -40,8 +40,18 @@ let package = Package(
             publicHeadersPath: "include"
         ),
         .target(
+            name: "BrowserBridgeKit",
+            path: "Sources/BrowserBridgeKit"
+        ),
+        .executableTarget(
+            name: "StenografistaBrowserHost",
+            dependencies: ["BrowserBridgeKit"],
+            path: "Sources/StenografistaBrowserHost"
+        ),
+        .target(
             name: "Stenografista",
             dependencies: [
+                "BrowserBridgeKit",
                 "CrashHandler",
                 .product(name: "FluidAudio", package: "FluidAudio"),
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
@@ -61,12 +71,13 @@ let package = Package(
         ),
         .executableTarget(
             name: "StenografistaApp",
-            dependencies: ["Stenografista"],
+            dependencies: ["BrowserBridgeKit", "Stenografista"],
             path: "Sources/StenografistaApp"
         ),
         .testTarget(
             name: "StenografistaTests",
             dependencies: [
+                "BrowserBridgeKit",
                 "Stenografista",
                 .product(name: "AudioCommon", package: "speech-swift")
             ],

@@ -1,9 +1,11 @@
 BINARY_NAME = stenografista
+BROWSER_HOST_NAME = stenografista-browser-host
 APP_NAME = Stenografista
 BUNDLE_ID = com.pantafive.stenografista
 BUILD_DIR = .build/release
 DEBUG_BUILD_DIR = .build/debug
 BINARY = $(BUILD_DIR)/StenografistaApp
+BROWSER_HOST = $(BUILD_DIR)/StenografistaBrowserHost
 APP_BUNDLE = $(APP_NAME).app
 INSTALL_DIR = /usr/local/bin
 LAUNCH_AGENT_DIR = $(HOME)/Library/LaunchAgents
@@ -133,8 +135,8 @@ bundle: build
 	@echo "Updating app bundle..."
 	@mkdir -p $(APP_BUNDLE)/Contents/MacOS
 	@mkdir -p $(APP_BUNDLE)/Contents/Resources
-	@rsync -c $(BINARY) $(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME)
-	@strip -x $(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME)
+	@rsync -c $(BINARY) $(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME) && strip -x $(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME)
+	@rsync -c $(BROWSER_HOST) $(APP_BUNDLE)/Contents/MacOS/$(BROWSER_HOST_NAME) && strip -x $(APP_BUNDLE)/Contents/MacOS/$(BROWSER_HOST_NAME)
 	@if [ -f "$(BUILD_DIR)/$(MLX_METALLIB)" ]; then \
 		rsync -c $(BUILD_DIR)/$(MLX_METALLIB) $(APP_BUNDLE)/Contents/MacOS/$(MLX_METALLIB); \
 	fi
@@ -167,6 +169,7 @@ NOTARIZE_PROFILE = Stenografista-Notarize
 
 sign: bundle
 	@if [ "$(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME)" -nt "$(APP_BUNDLE)/Contents/_CodeSignature/CodeResources" ] 2>/dev/null \
+	   || [ "$(APP_BUNDLE)/Contents/MacOS/$(BROWSER_HOST_NAME)" -nt "$(APP_BUNDLE)/Contents/_CodeSignature/CodeResources" ] 2>/dev/null \
 	   || [ ! -f "$(APP_BUNDLE)/Contents/_CodeSignature/CodeResources" ]; then \
 		if [ -n "$(SIGN_IDENTITY)" ]; then \
 			echo "Signing with: $(SIGN_IDENTITY)"; \

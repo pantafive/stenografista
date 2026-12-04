@@ -1,0 +1,3 @@
+import BrowserBridgeKit
+
+BrowserBridgeHost().run()

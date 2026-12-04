@@ -258,6 +258,9 @@ public final class Transcriber: @unchecked Sendable {
             pipelineResult.micEchoSegmentsDropped, at: PathUtils.metaPath(for: mergedPath)
         )
         RecordingMetadataStore.setDiarization(pipelineResult.diarization, at: PathUtils.metaPath(for: mergedPath))
+        RecordingMetadataStore.setCallNames(
+            pipelineResult.callNames, voiceSeconds: pipelineResult.callVoiceSeconds, at: PathUtils.metaPath(for: mergedPath)
+        )
 
         let rawSegments = Self.groupIntoSegments(pipelineResult.labeledWords)
 
@@ -406,11 +409,7 @@ public final class Transcriber: @unchecked Sendable {
             let srtText = segment.text.replacingOccurrences(of: "\n\n", with: "\n")
             srt += "\(index + 1)\n"
             srt += "\(srtTime(segment.startTime)) --> \(srtTime(segment.endTime))\n"
-            if result.speakers.count > 1 {
-                srt += "[\(segment.speaker)] \(srtText)\n"
-            } else {
-                srt += "\(srtText)\n"
-            }
+            srt += "[\(segment.speaker)] \(srtText)\n"
             srt += "\n"
         }
         try srt.write(toFile: path, atomically: true, encoding: .utf8)

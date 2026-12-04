@@ -41,6 +41,13 @@ Requires macOS 14.2 or later on Apple Silicon. On first run macOS asks for Micro
 - Separates the other side into individual voices.
 - A named voice is recognized in later recordings, with a confidence mark. A wrong match can be rejected.
 - The sidebar shows each speaker's talking time and jumps to their first words.
+- People you have named are listed apart from the other participants. Linking a participant to a person can be undone.
+
+### Browser calls
+
+- In Google Meet and Jitsi Meet, the [Stenografista Speakers](https://addons.mozilla.org/firefox/addon/stenografista/) extension for Firefox tells the app who speaks and what each participant is called, so the transcript shows names instead of Voice 1 and Voice 2.
+- After you link a call name to a person, earlier and later calls with that name show the person.
+- Settings › Browser shows whether the extension is connected. Without it the app tells voices apart as before.
 
 ### Summaries
 
@@ -76,7 +83,7 @@ Requires macOS 14.2 or later on Apple Silicon. On first run macOS asks for Micro
 
 ## Privacy
 
-Recording, transcription, speaker recognition and summarization run on your Mac. The network is used only for model downloads on first use and update checks. There is no account and no telemetry. An AI agent you connect through MCP may send what it reads to its own AI provider.
+Recording, transcription, speaker recognition and summarization run on your Mac. The network is used only for model downloads on first use and update checks. There is no account and no telemetry. The browser extension passes participant names only to the app on the same Mac. An AI agent you connect through MCP may send what it reads to its own AI provider.
 
 ## Build from source
 

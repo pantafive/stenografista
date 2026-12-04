@@ -1222,6 +1222,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                 mergedPath: mergedPath, allSpeakers: transcript.speakers,
                 embeddings: transcript.speakerEmbeddings ?? [:]
             )
+            CallIdentityMatcher.apply(mergedPath: mergedPath)
+            if let speakerRegistry { CallVoiceEnrollment.enroll(mergedPath: mergedPath, registry: speakerRegistry) }
             executeSummarizationPhase(for: mergedPath, transcript: transcript)
         case .failure(let error) where error is CancellationError:
             _currentMergedPath = nil

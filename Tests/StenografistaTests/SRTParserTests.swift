@@ -210,3 +210,34 @@ import Testing
 @Test func timestampPrefixFromMergedFilename_noSuffix() {
     #expect(PathUtils.timestampPrefix(fromMergedFilename: "something.m4a") == "something")
 }
+
+@Test func untaggedTranscriptTakesTheOnlySpeakerFromMetadata() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let mergedPath = dir.appendingPathComponent("2027-01-15_09-00-00_merged.m4a").path
+    let srt = "1\n00:00:00,000 --> 00:00:02,000\nhello there\n\n"
+    try srt.write(toFile: PathUtils.transcriptPath(for: mergedPath), atomically: true, encoding: .utf8)
+
+    var meta = RecordingMetadata(createdAt: Date())
+    meta.speakers = ["You": .init()]
+    try RecordingMetadataStore.save(meta, to: PathUtils.metaPath(for: mergedPath))
+    let solo = try SRTParser.parse(contentsOf: PathUtils.transcriptPath(for: mergedPath))
+    #expect(solo.speakers == ["You"])
+    #expect(solo.segments.map(\.speaker) == ["You"])
+
+    meta.speakers = ["You": .init(), "S1": .init()]
+    try RecordingMetadataStore.save(meta, to: PathUtils.metaPath(for: mergedPath))
+    #expect(try SRTParser.parse(contentsOf: PathUtils.transcriptPath(for: mergedPath)).speakers == ["Unknown"])
+}
+
+@Test func singleSpeakerTranscriptIsWrittenWithItsTag() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    let result = TranscriptionResult(
+        segments: [TranscriptSegment(speaker: "You", startTime: 0, endTime: 1, text: "hello", words: [])],
+        speakers: ["You"], duration: 1
+    )
+    try Transcriber.writeSRT(result, to: path)
+    #expect(SRTParser.parse(string: try String(contentsOfFile: path, encoding: .utf8)).speakers == ["You"])
+}

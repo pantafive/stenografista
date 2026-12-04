@@ -119,6 +119,8 @@ public struct PipelineResult: Codable, Sendable {
     public let attributionDebug: AttributionDebugReport?
     public let micEchoSegmentsDropped: Int?
     public let diarization: DiarizationSummary?
+    public let callNames: [String: String]?
+    public let callVoiceSeconds: [String: Double]?
 
     public init(
         labeledWords: [LabeledWord],
@@ -127,7 +129,9 @@ public struct PipelineResult: Codable, Sendable {
         speakerEmbeddings: [String: [Float]]? = nil,
         attributionDebug: AttributionDebugReport? = nil,
         micEchoSegmentsDropped: Int? = nil,
-        diarization: DiarizationSummary? = nil
+        diarization: DiarizationSummary? = nil,
+        callNames: [String: String]? = nil,
+        callVoiceSeconds: [String: Double]? = nil
     ) {
         self.labeledWords = labeledWords
         self.speakers = speakers
@@ -136,6 +140,8 @@ public struct PipelineResult: Codable, Sendable {
         self.attributionDebug = attributionDebug
         self.micEchoSegmentsDropped = micEchoSegmentsDropped
         self.diarization = diarization
+        self.callNames = callNames
+        self.callVoiceSeconds = callVoiceSeconds
     }
 }
 

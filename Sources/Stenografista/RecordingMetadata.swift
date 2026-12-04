@@ -53,11 +53,16 @@ public struct RecordingMetadata: Sendable {
         public var registryId: UUID?
         public var embedding: [Float]?
         public var noAuto: Bool
+        public var callName: String?
+        public var voiceSeconds: Double?
 
-        public init(registryId: UUID? = nil, embedding: [Float]? = nil, noAuto: Bool = false) {
+        public init(registryId: UUID? = nil, embedding: [Float]? = nil, noAuto: Bool = false, callName: String? = nil,
+                    voiceSeconds: Double? = nil) {
             self.registryId = registryId
             self.embedding = embedding
             self.noAuto = noAuto
+            self.callName = callName
+            self.voiceSeconds = voiceSeconds
         }
     }
 
@@ -123,6 +128,7 @@ public struct RecordingMetadata: Sendable {
     public var diarizerSlotsUsed: Int?
     public var diarizerSaturated = false
     public var diarizerWindowCount: Int?
+    public var speakersFromCall = false
 
     public var allowsAutomaticNames: Bool { !diarizerSaturated }
 
@@ -210,6 +216,38 @@ public struct RecordingMetadata: Sendable {
         return lines
     }
 
+    private func speakersYAMLLines() -> [String] {
+        var lines: [String] = []
+        if let speakers, !speakers.isEmpty {
+            lines.append("speakers:")
+            for label in speakers.keys.sorted() {
+                // label comes from speakers.keys, so lookup always succeeds
+                // swiftlint:disable:next force_unwrapping
+                let meta = speakers[label]!
+                if let id = meta.registryId {
+                    lines.append("  \(label).registry: \(id.uuidString)")
+                }
+                if let emb = meta.embedding {
+                    let embStr = emb.map { String(format: "%.6f", $0) }.joined(separator: ",")
+                    lines.append("  \(label).embedding: \(embStr)")
+                }
+                if meta.noAuto {
+                    lines.append("  \(label).noAuto: true")
+                }
+                if let callName = meta.callName {
+                    lines.append("  \(label).callName: \(yamlQuote(callName))")
+                }
+                if let seconds = meta.voiceSeconds {
+                    lines.append("  \(label).voiceSeconds: \(String(format: "%.1f", seconds))")
+                }
+                if meta.registryId == nil, meta.embedding == nil, !meta.noAuto, meta.callName == nil {
+                    lines.append("  \(label).present: true")
+                }
+            }
+        }
+        return lines
+    }
+
     public func toYAML() -> String {
         var lines: [String] = []
 
@@ -249,6 +287,7 @@ public struct RecordingMetadata: Sendable {
         lines.append(contentsOf: micEchoSegmentsDropped.map { ["micEchoSegmentsDropped: \($0)"] } ?? [])
         lines.append(contentsOf: diarizerSlotsUsed.map { ["diarizerSlotsUsed: \($0)", "diarizerSaturated: \(diarizerSaturated)"] } ?? [])
         lines.append(contentsOf: diarizerWindowCount.map { ["diarizerWindowCount: \($0)"] } ?? [])
+        lines.append(contentsOf: speakersFromCall ? ["speakersFromCall: true"] : [])
 
         if let stt {
             lines.append("stt:")
@@ -264,27 +303,7 @@ public struct RecordingMetadata: Sendable {
             lines.append("summaryLanguage: \(yamlQuote(summaryLanguage))")
         }
 
-        if let speakers, !speakers.isEmpty {
-            lines.append("speakers:")
-            for label in speakers.keys.sorted() {
-                // label comes from speakers.keys, so lookup always succeeds
-                // swiftlint:disable:next force_unwrapping
-                let meta = speakers[label]!
-                if let id = meta.registryId {
-                    lines.append("  \(label).registry: \(id.uuidString)")
-                }
-                if let emb = meta.embedding {
-                    let embStr = emb.map { String(format: "%.6f", $0) }.joined(separator: ",")
-                    lines.append("  \(label).embedding: \(embStr)")
-                }
-                if meta.noAuto {
-                    lines.append("  \(label).noAuto: true")
-                }
-                if meta.registryId == nil, meta.embedding == nil, !meta.noAuto {
-                    lines.append("  \(label).present: true")
-                }
-            }
-        }
+        lines.append(contentsOf: speakersYAMLLines())
 
         return lines.joined(separator: "\n") + "\n"
     }
@@ -400,6 +419,7 @@ public struct RecordingMetadata: Sendable {
         meta.diarizerSlotsUsed = dict["diarizerSlotsUsed"].flatMap { Int($0) }
         meta.diarizerSaturated = dict["diarizerSaturated"] == "true"
         meta.diarizerWindowCount = dict["diarizerWindowCount"].flatMap { Int($0) }
+        meta.speakersFromCall = dict["speakersFromCall"] == "true"
         meta.source = dict["source"]
         meta.importInfo = parseImportInfo(dict)
 
@@ -419,7 +439,9 @@ public struct RecordingMetadata: Sendable {
                 let embedding: [Float]? = embStr?.components(separatedBy: ",")
                     .compactMap { Float($0.trimmingCharacters(in: .whitespaces)) }
                 let noAuto = dict["speakers.\(label).noAuto"] == "true"
-                speakers[label] = SpeakerMeta(registryId: registryId, embedding: embedding, noAuto: noAuto)
+                speakers[label] = SpeakerMeta(registryId: registryId, embedding: embedding, noAuto: noAuto,
+                                              callName: dict["speakers.\(label).callName"],
+                                              voiceSeconds: dict["speakers.\(label).voiceSeconds"].flatMap { Double($0) })
             }
             meta.speakers = speakers
         }

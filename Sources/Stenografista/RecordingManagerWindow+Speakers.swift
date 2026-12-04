@@ -43,16 +43,18 @@ extension RecordingManagerWindow {
         speakerSidebarModel = nil
         speakerSidebarPath = nil
         speakerRowViews.removeAll()
+        speakerLinkUndo = nil
         speakerSidebarStack?.arrangedSubviews.forEach { $0.removeFromSuperview() }
         updateSpeakerBarConstraints(visible: false)
     }
 
-    func refreshSpeakerBar() {
+    func refreshSpeakerBar(then completion: (() -> Void)? = nil) {
         guard let item = selectedItem else {
             clearSpeakerSidebar()
             return
         }
         let mergedPath = item.mergedPath
+        if speakerLinkUndo?.mergedPath != mergedPath { speakerLinkUndo = nil }
         let transcriptPath = item.transcriptPath
         let hostName = app?.config.hostName
         let generation = UUID()
@@ -65,10 +67,8 @@ extension RecordingManagerWindow {
                                             registry: registry, hostName: hostName)
             let individualPills = pills.flatMap { pill in
                 pill.transcriptLabels.map { label in
-                    PillModel(transcriptLabels: [label], displayName: pill.displayName, isHost: pill.isHost,
-                              registryId: pill.registryId, autoMatch: pill.autoMatch, noAuto: pill.noAuto,
-                              embedding: pill.labelsMayMixVoices ? nil : metadata?.speakers?[label]?.embedding,
-                              isMerged: false, color: pill.color, labelsMayMixVoices: pill.labelsMayMixVoices)
+                    pill.only(label, embedding: pill.labelsMayMixVoices ? nil : metadata?.speakers?[label]?.embedding,
+                              callName: metadata?.speakers?[label]?.callName ?? pill.callName)
                 }
             }
             let model = SpeakerSidebar(pills: segments.isEmpty ? [] : individualPills, segments: segments)
@@ -83,6 +83,7 @@ extension RecordingManagerWindow {
                 self.speakerSidebarModel = model
                 self.speakerSidebarPath = mergedPath
                 self.populateSpeakerSidebar()
+                completion?()
             }
         }
     }
@@ -100,6 +101,17 @@ extension RecordingManagerWindow {
         let isMerged: Bool
         let color: String?
         var labelsMayMixVoices = false
+        var callName: String?
+        var suggestedPerson: SpeakerEntry?
+
+        func only(_ label: String, embedding: [Float]?, callName: String?) -> Self {
+            var pill = Self(transcriptLabels: [label], displayName: displayName, isHost: isHost,
+                                 registryId: registryId, autoMatch: autoMatch, noAuto: noAuto, embedding: embedding,
+                                 isMerged: false, color: color, labelsMayMixVoices: labelsMayMixVoices)
+            pill.callName = callName
+            pill.suggestedPerson = suggestedPerson
+            return pill
+        }
     }
 
     static func buildPillModels(
@@ -129,15 +141,17 @@ extension RecordingManagerWindow {
             pills.append(hostPill)
         }
         pills += buildLinkedPills(byRegistry: byRegistry, registry: registry)
-        pills += buildUnlinkedPills(unlinked: unlinked, registry: automaticNames ? registry : nil)
+        pills += buildUnlinkedPills(unlinked: unlinked, registry: automaticNames ? registry : nil, taken: Set(byRegistry.keys))
 
         guard !pills.isEmpty else { return [] }
         guard !automaticNames else { return pills }
         return pills.map { pill in
             guard !pill.isHost else { return pill }
-            return PillModel(transcriptLabels: pill.transcriptLabels, displayName: pill.displayName, isHost: false,
-                             registryId: pill.registryId, autoMatch: nil, noAuto: pill.noAuto, embedding: nil,
-                             isMerged: pill.isMerged, color: pill.color, labelsMayMixVoices: true)
+            var anonymous = PillModel(transcriptLabels: pill.transcriptLabels, displayName: pill.displayName, isHost: false,
+                                      registryId: pill.registryId, autoMatch: nil, noAuto: pill.noAuto, embedding: nil,
+                                      isMerged: pill.isMerged, color: pill.color, labelsMayMixVoices: true)
+            anonymous.callName = pill.callName
+            return anonymous
         }
     }
 
@@ -189,7 +203,7 @@ extension RecordingManagerWindow {
                     displayName = name
                 }
                 let speakerColor = registry?.speaker(byId: uuid)?.color
-                return PillModel(
+                var pill = PillModel(
                     transcriptLabels: labels.sorted(),
                     displayName: displayName,
                     isHost: false,
@@ -200,17 +214,23 @@ extension RecordingManagerWindow {
                     isMerged: labels.count > 1,
                     color: speakerColor
                 )
+                pill.callName = entries.count == 1 ? entries.first?.meta.callName : nil
+                return pill
             }
     }
 
     private static func buildUnlinkedPills(
         unlinked: [(label: String, meta: RecordingMetadata.SpeakerMeta)],
-        registry: SpeakerRegistering?
+        registry: SpeakerRegistering?,
+        taken: Set<UUID>
     ) -> [PillModel] {
         unlinked
             .sorted(by: { $0.label < $1.label })
             .compactMap { label, meta -> PillModel? in
                 guard label != "You" else { return nil }
+                if let callName = meta.callName {
+                    return callPill(label: label, callName: callName, meta: meta, registry: registry, taken: taken)
+                }
                 var displayName = Summarizer.humanReadableLabel(label)
                 var autoMatch: (id: UUID, confidence: Float)?
                 var color: String?
@@ -233,6 +253,22 @@ extension RecordingManagerWindow {
                     color: color
                 )
             }
+    }
+
+    private static func callPill(
+        label: String, callName: String, meta: RecordingMetadata.SpeakerMeta, registry: SpeakerRegistering?, taken: Set<UUID>
+    ) -> PillModel {
+        var pill = PillModel(
+            transcriptLabels: [label], displayName: callName, isHost: false, registryId: nil, autoMatch: nil,
+            noAuto: meta.noAuto, embedding: meta.embedding, isMerged: false, color: nil
+        )
+        pill.callName = callName
+        if !meta.noAuto, let registry {
+            pill.suggestedPerson = CallVoiceEnrollment.suggestion(
+                forCallName: callName, embedding: meta.embedding, taken: taken, registry: registry
+            )
+        }
+        return pill
     }
 
     // MARK: - Sidebar
@@ -273,20 +309,45 @@ extension RecordingManagerWindow {
         speakerRowViews.removeAll()
         updateDetailMeta()
         updateInfoPane()
+        if let undo = speakerLinkUndo, undo.mergedPath == path {
+            addSidebarRow(makeUndoRow(undo), to: stack)
+        }
         let known = model.groups.enumerated().filter { $0.element.isHost || $0.element.personID != nil }
         if !known.isEmpty {
-            addSidebarRow(Self.sectionLabel("Recognized \u{00B7} \(known.count)"), to: stack)
+            addSidebarRow(Self.sectionLabel("People \u{00B7} \(known.count)"), to: stack)
             for (index, group) in known {
                 addSidebarRow(makePersonRow(group: group, model: model, path: path, colorIndex: index), to: stack)
             }
         }
-        let unnamed = model.groups.filter { !$0.isHost && $0.personID == nil }
+        let others = model.groups.filter { !$0.isHost && $0.personID == nil }
             .flatMap { group in group.pills.flatMap { pill in pill.transcriptLabels.map { (pill, $0) } } }
-        if !unnamed.isEmpty {
-            addSidebarRow(Self.sectionLabel("Unnamed \u{00B7} \(unnamed.count)"), to: stack)
-            for (pill, label) in unnamed {
+        let speaking = others.filter { model.speech(labels: [$0.1]).firstStart != nil }
+        let silent = others.filter { model.speech(labels: [$0.1]).firstStart == nil }
+        speakerOtherLabels = speaking.map(\.1)
+        if !others.isEmpty {
+            addSidebarRow(Self.sectionLabel("Others \u{00B7} \(others.count)"), to: stack)
+            for (pill, label) in speaking {
                 addSidebarRow(makeVoiceRow(pill: pill, label: label, model: model, path: path), to: stack)
             }
+            if !silent.isEmpty {
+                let title = silentSpeakersExpanded ? "Hide Speakers Without Lines" : "\(silent.count) more without lines"
+                let toggle = NSButton(title: title, target: self, action: #selector(toggleSilentSpeakers))
+                toggle.isBordered = false
+                toggle.font = .systemFont(ofSize: 11)
+                toggle.contentTintColor = .secondaryLabelColor
+                addSidebarRow(toggle, to: stack)
+                if silentSpeakersExpanded {
+                    for (pill, label) in silent {
+                        addSidebarRow(makeVoiceRow(pill: pill, label: label, model: model, path: path), to: stack)
+                    }
+                }
+            }
+        }
+        if let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: path)),
+           let browser = meta.sourceApp?.bundleID,
+           BrowserExtensionOffer.shouldOfferHint(sourceBundleID: browser, speakersFromCall: meta.speakersFromCall) {
+            if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(14, after: last) }
+            addSidebarRow(makeExtensionHintRow(browserBundleID: browser), to: stack)
         }
         if model.groups.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: "No speakers yet.")
@@ -294,6 +355,11 @@ extension RecordingManagerWindow {
             empty.textColor = .tertiaryLabelColor
             addSidebarRow(empty, to: stack)
         }
+    }
+
+    @objc private func toggleSilentSpeakers() {
+        silentSpeakersExpanded.toggle()
+        populateSpeakerSidebar()
     }
 
     private static func sectionLabel(_ text: String) -> NSView {
@@ -332,12 +398,24 @@ extension RecordingManagerWindow {
         nameLabel.font = .systemFont(ofSize: 13)
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        var views: [NSView] = [avatar, nameLabel]
-        if let auto = pill?.autoMatch, pill?.registryId == nil {
-            let match = NSTextField(labelWithString: "\(Int((auto.confidence * 100).rounded())) %")
-            match.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-            match.textColor = .tertiaryLabelColor
-            views.append(match)
+        var lines: [NSView] = [nameLabel]
+        let subtitle = group.isHost ? "You" : pill?.autoMatch != nil && pill?.registryId == nil ? "By voice" : nil
+        if let subtitle {
+            let hint = NSTextField(labelWithString: subtitle)
+            hint.font = .systemFont(ofSize: 11)
+            hint.textColor = .secondaryLabelColor
+            lines.append(hint)
+        }
+        let column = NSStackView(views: lines)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 1
+        column.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var views: [NSView] = [avatar, column]
+        let callNames = group.pills.compactMap(\.callName).filter { $0 != name }
+        if !callNames.isEmpty {
+            row.toolTip = "Named \(callNames.map { "\u{201C}\($0)\u{201D}" }.joined(separator: ", ")) in this call. "
+                + "Right-click for actions."
         }
         let time = NSTextField(labelWithString: Self.speakerDuration(speech.duration))
         time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -351,7 +429,7 @@ extension RecordingManagerWindow {
         content.translatesAutoresizingMaskIntoConstraints = false
         row.addSubview(content)
         NSLayoutConstraint.activate([
-            row.heightAnchor.constraint(equalToConstant: 30),
+            row.heightAnchor.constraint(equalToConstant: lines.count > 1 ? 40 : 30),
             content.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 2),
             content.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -2),
             content.centerYAnchor.constraint(equalTo: row.centerYAnchor)
@@ -375,10 +453,7 @@ extension RecordingManagerWindow {
     }
 
     private static func single(_ pill: PillModel, label: String) -> PillModel {
-        PillModel(transcriptLabels: [label], displayName: pill.displayName, isHost: pill.isHost,
-                  registryId: pill.registryId, autoMatch: pill.autoMatch, noAuto: pill.noAuto,
-                  embedding: pill.embedding, isMerged: false, color: pill.color,
-                  labelsMayMixVoices: pill.labelsMayMixVoices)
+        pill.only(label, embedding: pill.embedding, callName: pill.callName)
     }
 
     private func suggestion(for pill: PillModel) -> (entry: SpeakerEntry, similarity: Float)? {
@@ -396,23 +471,30 @@ extension RecordingManagerWindow {
         let speech = model.speech(labels: [label])
         let voice = DetailText.voiceLabel(label)
         let number = voice.hasPrefix("Voice ") ? String(voice.dropFirst(6)) : String(voice.prefix(1))
+        let name = rowPill.callName ?? voice
         let menu = buildSpeakerMenu(pill: rowPill, mergedPath: path, naming: true)
         let row = SpeakerSidebarButton(title: "", target: self, action: #selector(jumpToSpeakerSpeech(_:)))
         row.isBordered = false
         row.speakerLabel = label
         row.speechStart = speech.firstStart
         row.menu = menu
-        row.setAccessibilityLabel(voice)
-        let avatar = AvatarView(text: number, color: DetailText.speakerColor(hex: nil, index: Int(number).map { $0 - 1 } ?? 0))
-        let title = NSTextField(labelWithString: voice)
+        row.setAccessibilityLabel(name)
+        let initial = rowPill.callName.map { String($0.prefix(1)).uppercased() } ?? number
+        let avatar = AvatarView(text: initial, color: DetailText.speakerColor(hex: nil, index: Int(number).map { $0 - 1 } ?? 0))
+        let title = NSTextField(labelWithString: name)
         title.font = .systemFont(ofSize: 13)
         title.lineBreakMode = .byTruncatingTail
         var lines: [NSView] = [title]
-        if let match = suggestion(for: rowPill), let name = match.entry.label {
-            let hint = NSTextField(labelWithString: "Sounds like \(name) \u{00B7} \(Int((match.similarity * 100).rounded())) %")
-            hint.font = .systemFont(ofSize: 11)
-            hint.textColor = .tertiaryLabelColor
+        let suggested = rowPill.suggestedPerson ?? (rowPill.callName == nil ? suggestion(for: rowPill)?.entry : nil)
+        if let suggested, let suggestedName = suggested.label {
+            let hint = SpeakerSuggestionButton(title: "\(suggestedName)?", target: self, action: #selector(suggestionClicked(_:)))
+            hint.speakerLabel = label
+            hint.personId = suggested.id
+            hint.isBordered = false
+            hint.font = .systemFont(ofSize: 11, weight: .medium)
+            hint.contentTintColor = Palette.accent
             hint.lineBreakMode = .byTruncatingTail
+            hint.toolTip = "Choose who this is"
             hint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             lines.append(hint)
         }
@@ -430,8 +512,8 @@ extension RecordingManagerWindow {
         more.target = self
         more.action = #selector(showOwnMenu(_:))
         more.menu = menu
-        more.toolTip = "Name This Voice"
-        more.setAccessibilityLabel("Actions for \(voice)")
+        more.toolTip = "Who Is This?"
+        more.setAccessibilityLabel("Actions for \(name)")
         let content = NSStackView(views: [avatar, column, NSView(), time, more])
         content.orientation = .horizontal
         content.spacing = 8
@@ -449,7 +531,7 @@ extension RecordingManagerWindow {
         row.toolTip = pill.labelsMayMixVoices
             ? "Automatic names are unavailable because speaker labels may contain more than one person's voice. "
             + "You can still name labels manually. These labels are not used to learn voice profiles."
-            : "Jump to the first line. Right-click to name this voice."
+            : "Jump to the first line. Right-click to choose who this is."
         speakerRowViews[label] = row
         return row
     }
@@ -489,35 +571,74 @@ extension RecordingManagerWindow {
     // MARK: - Menu Construction
 
     private func buildSpeakerMenu(pill: PillModel, mergedPath: String, naming: Bool = false) -> NSMenu {
-        let menu = NSMenu()
-
         if pill.isHost {
             return buildHostMenu(pill: pill)
         }
-
+        let menu = NSMenu()
         let registry = app?.pipeline?.speakerRegistry
+        let label = pill.transcriptLabels.first ?? ""
 
         if naming {
-            addNewPersonItem(menu, pill: pill, mergedPath: mergedPath, title: "Name This Voice\u{2026}")
-            addAssignSubmenu(menu, pill: pill, mergedPath: mergedPath, registry: registry, title: "Someone Else")
-            menu.addItem(.separator())
+            addChoosePersonItem(menu, label: label, mergedPath: mergedPath, title: "Who Is This?\u{2026}")
+            addNewPersonItem(
+                menu, pill: pill, mergedPath: mergedPath,
+                title: pill.callName.map { "New Person \u{201C}\($0)\u{201D}\u{2026}" } ?? "New Person\u{2026}"
+            )
+            if pill.callName == nil {
+                menu.addItem(.separator())
+                addAssignAsHostItem(menu, pill: pill, mergedPath: mergedPath)
+            }
+            addAllowAutoItem(menu, pill: pill, mergedPath: mergedPath)
+            return menu
         }
-        addMenuHeader(menu, pill: pill)
-        addAutoMatchItems(menu, pill: pill, mergedPath: mergedPath)
-        addAllowAutoItem(menu, pill: pill, mergedPath: mergedPath)
-        addMergeInfoItems(menu, pill: pill, mergedPath: mergedPath)
-        addSuggestedMatches(menu, pill: pill, mergedPath: mergedPath, registry: registry)
-        addNearDuplicateSuggestions(menu, pill: pill, registry: registry)
-        if !naming {
-            addAssignSubmenu(menu, pill: pill, mergedPath: mergedPath, registry: registry)
-        }
-        addAssignAsHostItem(menu, pill: pill, mergedPath: mergedPath)
-        if !naming {
-            addNewPersonItem(menu, pill: pill, mergedPath: mergedPath)
-        }
-        addRemoveAssignmentItems(menu, pill: pill, mergedPath: mergedPath)
 
+        if let personId = pill.registryId {
+            if let callName = pill.callName, callName != pill.displayName {
+                let header = NSMenuItem(title: "Named \u{201C}\(callName)\u{201D} in this call", action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                menu.addItem(header)
+            }
+            let notHere = NSMenuItem(title: "Not \(pill.displayName) in This Recording",
+                                     action: #selector(rejectAutoMatch(_:)), keyEquivalent: "")
+            notHere.target = self
+            notHere.representedObject = SpeakerAction(
+                transcriptLabel: label, mergedPath: mergedPath, type: .rejectAuto, allLabels: pill.transcriptLabels
+            )
+            menu.addItem(notHere)
+            if let callName = pill.callName,
+               registry?.speaker(byId: personId)?.callNames
+               .contains(where: { SpeakerRegistry.callNameKey($0) == SpeakerRegistry.callNameKey(callName) }) == true {
+                let someoneElse = NSMenuItem(title: "\u{201C}\(callName)\u{201D} Is Someone Else\u{2026}",
+                                             action: #selector(callNameIsSomeoneElse(_:)), keyEquivalent: "")
+                someoneElse.target = self
+                someoneElse.representedObject = SpeakerAction(
+                    transcriptLabel: label, mergedPath: mergedPath,
+                    type: .reassignCallName(personId: personId, callName: callName)
+                )
+                menu.addItem(someoneElse)
+            }
+            addChoosePersonItem(menu, label: label, mergedPath: mergedPath, title: "Change Person\u{2026}")
+            menu.addItem(.separator())
+            let show = NSMenuItem(title: "Show in People", action: #selector(showPersonInPeople(_:)), keyEquivalent: "")
+            show.target = self
+            show.representedObject = SpeakerAction(transcriptLabel: label, mergedPath: mergedPath, type: .showInPeople(personId: personId))
+            menu.addItem(show)
+            addMergeInfoItems(menu, pill: pill, mergedPath: mergedPath)
+            addNearDuplicateSuggestions(menu, pill: pill, registry: registry)
+            return menu
+        }
+
+        addAutoMatchItems(menu, pill: pill, mergedPath: mergedPath)
+        addChoosePersonItem(menu, label: label, mergedPath: mergedPath, title: "Change Person\u{2026}")
+        addAssignAsHostItem(menu, pill: pill, mergedPath: mergedPath)
         return menu
+    }
+
+    private func addChoosePersonItem(_ menu: NSMenu, label: String, mergedPath: String, title: String) {
+        let item = NSMenuItem(title: title, action: #selector(choosePersonFromMenu(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = SpeakerAction(transcriptLabel: label, mergedPath: mergedPath, type: .choosePerson)
+        menu.addItem(item)
     }
 
     private func buildHostMenu(pill: PillModel) -> NSMenu {
@@ -551,15 +672,6 @@ extension RecordingManagerWindow {
         loadContentForSelectedTab()
         refreshSpeakerBar()
         reloadPersons()
-    }
-
-    private func addMenuHeader(_ menu: NSMenu, pill: PillModel) {
-        if pill.registryId != nil {
-            let current = NSMenuItem(title: "✓ \(pill.displayName)", action: nil, keyEquivalent: "")
-            current.isEnabled = false
-            menu.addItem(current)
-            menu.addItem(.separator())
-        }
     }
 
     private func addAutoMatchItems(_ menu: NSMenu, pill: PillModel, mergedPath: String) {
@@ -635,33 +747,6 @@ extension RecordingManagerWindow {
             detachItem.target = self
             detachItem.representedObject = SpeakerAction(transcriptLabel: tl, mergedPath: mergedPath, type: .detach)
             menu.addItem(detachItem)
-        }
-        menu.addItem(.separator())
-    }
-
-    private func addSuggestedMatches(_ menu: NSMenu, pill: PillModel, mergedPath: String, registry: SpeakerRegistering?) {
-        guard pill.registryId == nil, let emb = pill.embedding, let registry else { return }
-        let suggested: [(SpeakerEntry, Float)] = registry.allSpeakers().compactMap { entry in
-            guard entry.label != nil, !entry.isHost else { return nil }
-            guard let sim = entry.bestSimilarity(to: emb) else { return nil }
-            return (sim >= 0.50 && sim < SpeakerRegistry.matchThreshold) ? (entry, sim) : nil
-        }
-        guard !suggested.isEmpty else { return }
-        let header = NSMenuItem(title: "Suggested", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        for (entry, sim) in suggested.sorted(by: { $0.1 > $1.1 }) {
-            let title = "  \(entry.label ?? "?") (\(String(format: "%.2f", sim)))"
-            let item = NSMenuItem(title: title, action: #selector(assignToExisting(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = SpeakerAction(
-                transcriptLabel: pill.transcriptLabels.first ?? "",
-                mergedPath: mergedPath,
-                type: .assign(speakerId: entry.id),
-                allLabels: pill.transcriptLabels,
-                embedding: pill.embedding
-            )
-            menu.addItem(item)
         }
         menu.addItem(.separator())
     }
@@ -753,42 +838,10 @@ extension RecordingManagerWindow {
             mergedPath: mergedPath,
             type: .newPerson,
             allLabels: pill.transcriptLabels,
-            embedding: pill.embedding
+            embedding: pill.labelsMayMixVoices ? nil : pill.embedding,
+            suggestedName: pill.callName
         )
         menu.addItem(newItem)
-    }
-
-    private func addRemoveAssignmentItems(_ menu: NSMenu, pill: PillModel, mergedPath: String) {
-        guard pill.registryId != nil else { return }
-        menu.addItem(.separator())
-        if pill.isMerged {
-            let removeAll = NSMenuItem(
-                title: "Remove all assignments",
-                action: #selector(removeAssignment(_:)),
-                keyEquivalent: ""
-            )
-            removeAll.target = self
-            removeAll.representedObject = SpeakerAction(
-                transcriptLabel: pill.transcriptLabels.first ?? "",
-                mergedPath: mergedPath,
-                type: .removeAll,
-                allLabels: pill.transcriptLabels
-            )
-            menu.addItem(removeAll)
-        } else {
-            let remove = NSMenuItem(
-                title: "Remove assignment",
-                action: #selector(removeAssignment(_:)),
-                keyEquivalent: ""
-            )
-            remove.target = self
-            remove.representedObject = SpeakerAction(
-                transcriptLabel: pill.transcriptLabels.first ?? "",
-                mergedPath: mergedPath,
-                type: .remove
-            )
-            menu.addItem(remove)
-        }
     }
 
     // MARK: - Menu Actions
@@ -917,38 +970,8 @@ extension RecordingManagerWindow {
 
     @objc func newPerson(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? SpeakerAction else { return }
-
-        let alert = NSAlert.branded()
-        alert.messageText = "New Person"
-        alert.informativeText = "Enter the person's name:"
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
-        textField.placeholderString = "Name"
-        alert.accessoryView = textField
-        alert.window.initialFirstResponder = textField
-
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = textField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
-
-        let labels = action.allLabels ?? [action.transcriptLabel]
-        let embedding = action.embedding
-
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let registry = self?.app?.pipeline?.speakerRegistry else { return }
-            let id = registry.addSpeaker(
-                embedding: embedding ?? [],
-                label: name,
-                isHost: false
-            )
-
-            DispatchQueue.main.async { [weak self] in
-                self?.performSpeakerAssignment(
-                    labels: labels, speakerId: id, mergedPath: action.mergedPath, embedding: nil
-                )
-            }
-        }
+        createPerson(labels: action.allLabels ?? [action.transcriptLabel], mergedPath: action.mergedPath,
+                     embedding: action.embedding, suggestedName: action.suggestedName)
     }
 
     @objc func mergeFromPill(_ sender: NSMenuItem) {
@@ -971,37 +994,6 @@ extension RecordingManagerWindow {
         DispatchQueue.global(qos: .userInitiated).async {
             registry.mergeSpeakers(from: sourceId, into: targetId)
             SpeakerRegistry.rewriteMetaFiles(replacing: sourceId, with: targetId, in: outputDir)
-        }
-    }
-
-    @objc func removeAssignment(_ sender: NSMenuItem) {
-        guard let action = sender.representedObject as? SpeakerAction else { return }
-
-        let labels: [String]
-        switch action.type {
-        case .removeAll:
-            labels = action.allLabels ?? [action.transcriptLabel]
-        default:
-            labels = [action.transcriptLabel]
-        }
-
-        let mergedPath = action.mergedPath
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: mergedPath)) { speakers in
-                for label in labels {
-                    if var sm = speakers[label] {
-                        sm.registryId = nil
-                        speakers[label] = sm
-                    }
-                }
-            }
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate(for: mergedPath)
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-            }
         }
     }
 
@@ -1031,21 +1023,27 @@ extension RecordingManagerWindow {
 
     // MARK: - Assignment
 
-    private func performSpeakerAssignment(
+    func performSpeakerAssignment(
         labels: [String], speakerId: UUID, mergedPath: String, embedding: [Float]?
     ) {
+        let directory = cachedConfig.resolvedOutputDirectory
+        speakerLinkUndo = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: mergedPath)) { speakers in
-                for label in labels {
-                    var sm = speakers[label] ?? RecordingMetadata.SpeakerMeta()
-                    sm.registryId = speakerId
-                    sm.noAuto = false
-                    speakers[label] = sm
-                }
-            }
+            let previous = SpeakerLinkUndo.assign(labels, to: speakerId, mergedPath: mergedPath)
 
-            if let embedding, !embedding.isEmpty {
-                self?.app?.pipeline?.speakerRegistry?.addFingerprint(id: speakerId, embedding: embedding)
+            if let registry = self?.app?.pipeline?.speakerRegistry {
+                if let embedding, !embedding.isEmpty {
+                    registry.addFingerprint(id: speakerId, embedding: embedding)
+                }
+                let result = CallVoiceEnrollment.linkAssignedLabels(
+                    labels, mergedPath: mergedPath, personId: speakerId, registry: registry, recordingsDirectory: directory
+                )
+                let personName = registry.speaker(byId: speakerId)?.label ?? "This person"
+                DispatchQueue.main.async { [weak self] in
+                    self?.speakerLinkUndo = SpeakerLinkUndo(
+                        mergedPath: mergedPath, previous: previous, personId: speakerId, personName: personName, result: result
+                    )
+                }
             }
 
             DispatchQueue.main.async { [weak self] in
@@ -1082,6 +1080,7 @@ class SpeakerAction: NSObject {
     let type: ActionType
     let allLabels: [String]?
     let embedding: [Float]?
+    let suggestedName: String?
 
     enum ActionType {
         case assign(speakerId: UUID)
@@ -1089,10 +1088,11 @@ class SpeakerAction: NSObject {
         case newPerson
         case rejectAuto
         case allowAuto
-        case remove
-        case removeAll
         case detach
         case mergeSpeakers(sourceId: UUID, targetId: UUID)
+        case choosePerson
+        case reassignCallName(personId: UUID, callName: String)
+        case showInPeople(personId: UUID)
     }
 
     init(
@@ -1100,13 +1100,15 @@ class SpeakerAction: NSObject {
         mergedPath: String,
         type: ActionType,
         allLabels: [String]? = nil,
-        embedding: [Float]? = nil
+        embedding: [Float]? = nil,
+        suggestedName: String? = nil
     ) {
         self.transcriptLabel = transcriptLabel
         self.mergedPath = mergedPath
         self.type = type
         self.allLabels = allLabels
         self.embedding = embedding
+        self.suggestedName = suggestedName
     }
 }
 

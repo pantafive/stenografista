@@ -21,7 +21,18 @@ public enum SRTParser {
         }
 
         let content = try String(contentsOfFile: path, encoding: .utf8)
-        return parse(string: content)
+        let parsed = parse(string: content)
+        guard parsed.speakers == ["Unknown"], path.hasSuffix("_transcript.srt"),
+              let labels = RecordingMetadataStore.load(from: String(path.dropLast("transcript.srt".count)) + "meta.yaml")?
+                  .speakers?.keys,
+              labels.count == 1, let only = labels.first, only != "Unknown" else { return parsed }
+        return TranscriptionResult(
+            segments: parsed.segments.map {
+                TranscriptSegment(speaker: only, startTime: $0.startTime, endTime: $0.endTime, text: $0.text, words: $0.words)
+            },
+            speakers: [only],
+            duration: parsed.duration
+        )
     }
 
     public static func parse(string content: String) -> TranscriptionResult {

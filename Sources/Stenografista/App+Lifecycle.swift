@@ -1,3 +1,4 @@
+import BrowserBridgeKit
 import Foundation
 
 // MARK: - App Lifecycle
@@ -32,6 +33,7 @@ extension App {
         queue.async { [weak self] in
             self?._isMonitoring = true
             self?.startMCPServerIfNeeded()
+            self?.startBrowserBridge()
             self?.notifyStateChange()
         }
 
@@ -60,6 +62,7 @@ extension App {
 
         mcpServer?.stop()
         mcpServer = nil
+        browserBridge.stop()
 
         pipeline?.stop()
 
@@ -218,5 +221,22 @@ extension App {
             let s = self._state
             return s == .recording || s == .stopping || self._isMicActive
         }
+    }
+}
+
+extension App {
+    func startBrowserBridge() {
+        guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
+        let host = Bundle.main.bundlePath + "/Contents/MacOS/" + BrowserBridge.helperName
+        do {
+            try BrowserBridge.installHostManifests(hostPath: host)
+        } catch {
+            Log.info("Browser bridge manifest not written: \(error)", tag: "CallIdentity")
+        }
+        browserBridge.onConnectionChange = { connected in
+            if connected { BrowserExtensionOffer.markSeen() }
+            DispatchQueue.main.async { NotificationCenter.default.post(name: BrowserExtensionOffer.changed, object: nil) }
+        }
+        browserBridge.start()
     }
 }

@@ -50,6 +50,25 @@ public final class MockSpeakerRegistry: SpeakerRegistering, @unchecked Sendable 
         }
     }
 
+    public func addCallName(id: UUID, callName: String) {
+        if let idx = entries.firstIndex(where: { $0.id == id }) {
+            entries[idx].callNames.append(callName)
+        }
+    }
+
+    public func removeCallName(id: UUID, callName: String) {
+        let key = SpeakerRegistry.callNameKey(callName)
+        if let idx = entries.firstIndex(where: { $0.id == id }) {
+            entries[idx].callNames.removeAll { SpeakerRegistry.callNameKey($0) == key }
+        }
+    }
+
+    public func clearFingerprints(id: UUID) {
+        if let idx = entries.firstIndex(where: { $0.id == id }) {
+            entries[idx].fingerprints = []
+        }
+    }
+
     public func setLabel(id: UUID, label: String?) {
         setLabelCalls.append((id: id, label: label))
         if let idx = entries.firstIndex(where: { $0.id == id }) {

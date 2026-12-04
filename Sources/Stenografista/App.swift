@@ -19,7 +19,14 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var gracePeriodWorkItem: DispatchWorkItem?
     let queue: DispatchQueue
     let factory: RecordingSessionFactory
-    var currentMicPath: String?
+    var currentMicPath: String? {
+        didSet {
+            guard currentMicPath != oldValue else { return }
+            callTimelineStore.setActiveRecording(mergedPath: currentMicPath.map(PathUtils.mergedPath(fromMicPath:)))
+        }
+    }
+    public let browserBridge = BrowserBridgeServer(store: CallTimelineStore())
+    public var callTimelineStore: CallTimelineStore { browserBridge.store }
     var currentSystemPath: String?
 
     var pendingTriggeringApp: TriggeringApp?

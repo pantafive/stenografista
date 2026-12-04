@@ -62,7 +62,10 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         let (transcripts, input) = try await transcribeTracks(
             m4aPath: m4aPath, trackExtractor: trackExtractor, sttSampleRate: sttSampleRate, onProgress: onProgress
         )
-        return try await diarizeAndLabel(transcripts, input: input, sttSampleRate: sttSampleRate, onProgress: onProgress)
+        return try await diarizeAndLabel(
+            transcripts, input: input, sttSampleRate: sttSampleRate,
+            callTimeline: CallTimelineContext.load(forRecording: m4aPath), onProgress: onProgress
+        )
     }
 
     @preconcurrency
@@ -185,6 +188,7 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         _ transcripts: Transcripts,
         input: DiarizationInput,
         sttSampleRate: Int,
+        callTimeline: CallTimelineContext? = nil,
         onProgress: (@Sendable (PipelineProgress) -> Void)? = nil
     ) async throws -> PipelineResult {
         let micResult = transcripts.micWords
@@ -203,44 +207,26 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
             )
         }
 
-        var diarizationSegments: [DiarizationSegment]?
-        var rawEmbeddings: [String: [Float]]?
-        var diarization: DiarizationSummary?
-        if let diarizer = speakerDiarizer, systemHasAudio, !systemResult.isEmpty {
-            onProgress?(.diarizing)
-            Log.info("Running speaker diarization on system track...", tag: "SeparatePipeline")
-            let step = try await DiarizationStep.run(
-                diarizer, samples: systemSamples, sampleRate: sttSampleRate, tag: "SeparatePipeline"
-            )
-            diarization = step.summary
-            var segments = step.segments
-            Log.info("Diarization complete: \(segments.count) segments", tag: "SeparatePipeline")
-
-            if let clusterer = speakerClusterer, !segments.isEmpty {
-                let clusterResult = await clusterer.clusterSpeakers(
-                    segments: segments,
-                    audioSamples: systemSamples,
-                    sampleRate: sttSampleRate,
-                    windowed: step.summary.windowCount != nil
-                )
-                segments = clusterResult.segments
-                rawEmbeddings = clusterResult.speakerEmbeddings
-            }
-
-            if let echoFilter, !segments.isEmpty {
-                segments = await echoFilter.filterEcho(
-                    segments: segments,
-                    systemSamples: systemSamples,
-                    sampleRate: sttSampleRate
+        var system = SystemSpeakers()
+        if systemHasAudio, !systemResult.isEmpty {
+            if let callTimeline, let fromCall = try await speakersFromCall(
+                callTimeline, words: systemResult, samples: systemSamples, sampleRate: sttSampleRate, onProgress: onProgress
+            ) {
+                system = fromCall
+            } else if let diarizer = speakerDiarizer {
+                system = try await speakersFromDiarizer(
+                    diarizer, samples: systemSamples, sampleRate: sttSampleRate, onProgress: onProgress
                 )
             }
-
-            segments = SpeakerAttribution.fillDiarizationGaps(segments)
-            diarizationSegments = segments
         }
+        let diarizationSegments = system.segments
+        let rawEmbeddings = system.embeddings
+        let diarization = system.summary
 
         let systemSpeakerLabels: [String]
-        if let segments = diarizationSegments, !segments.isEmpty {
+        if let labels = system.labels {
+            systemSpeakerLabels = labels
+        } else if let segments = diarizationSegments, !segments.isEmpty {
             systemSpeakerLabels = SpeakerAttribution.assignSpeakerLabels(
                 words: systemResult, diarizationSegments: segments
             )
@@ -278,7 +264,83 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         let embs = Self.rekeyEmbeddings(rawEmbeddings)
         return PipelineResult(
             labeledWords: labeledWords, speakers: speakers, duration: duration, speakerEmbeddings: embs,
-            micEchoSegmentsDropped: micEcho.droppedSegments, diarization: diarization
+            micEchoSegmentsDropped: micEcho.droppedSegments, diarization: diarization,
+            callNames: system.callNames?.filter { speakers.contains($0.key) },
+            callVoiceSeconds: system.voiceSeconds?.filter { speakers.contains($0.key) }
+        )
+    }
+
+    private struct SystemSpeakers {
+        var segments: [DiarizationSegment]?
+        var embeddings: [String: [Float]]?
+        var summary: DiarizationSummary?
+        var callNames: [String: String]?
+        var labels: [String]?
+        var voiceSeconds: [String: Double]?
+    }
+
+    private func speakersFromCall(
+        _ context: CallTimelineContext,
+        words: [TranscriptionWord],
+        samples: [Float],
+        sampleRate: Int,
+        onProgress: (@Sendable (PipelineProgress) -> Void)?
+    ) async throws -> SystemSpeakers? {
+        let duration = Double(samples.count) / Double(sampleRate)
+        guard let plan = CallTimelineAttribution.plan(context: context, systemWords: words, audioDuration: duration)
+        else { return nil }
+        let coverage = Int((plan.coverage * 100).rounded())
+        guard plan.isUsable else {
+            Log.info("Call timeline covers \(coverage)% of system words — running diarization instead", tag: "SeparatePipeline")
+            return nil
+        }
+        onProgress?(.diarizing)
+        Log.info("Call timeline: \(plan.speakerCount) speakers, clock shift \(Int(plan.shiftMs)) ms, " +
+            "\(coverage)% of system words covered, \(plan.uncoveredRegions.count) uncovered stretches to diarize",
+            tag: "SeparatePipeline")
+        var diarize: CallTimelineAttribution.Diarize?
+        if let diarizer = speakerDiarizer {
+            diarize = { masked in
+                let found = try await speakersFromDiarizer(diarizer, samples: masked, sampleRate: sampleRate, onProgress: nil)
+                return CallTimelineAttribution.Diarized(
+                    segments: found.segments ?? [], embeddings: found.embeddings, summary: found.summary
+                )
+            }
+        }
+        let outcome = try await CallTimelineAttribution.label(
+            words: words, plan: plan, samples: samples, sampleRate: sampleRate,
+            clusterer: speakerClusterer, diarize: diarize
+        )
+        return SystemSpeakers(embeddings: outcome.embeddings, summary: outcome.summary,
+                              callNames: outcome.callNames, labels: outcome.labels, voiceSeconds: outcome.voiceSeconds)
+    }
+
+    private func speakersFromDiarizer(
+        _ diarizer: SpeakerDiarizer,
+        samples: [Float],
+        sampleRate: Int,
+        onProgress: (@Sendable (PipelineProgress) -> Void)?
+    ) async throws -> SystemSpeakers {
+        onProgress?(.diarizing)
+        Log.info("Running speaker diarization on system track...", tag: "SeparatePipeline")
+        let step = try await DiarizationStep.run(diarizer, samples: samples, sampleRate: sampleRate, tag: "SeparatePipeline")
+        var segments = step.segments
+        var embeddings: [String: [Float]]?
+        Log.info("Diarization complete: \(segments.count) segments", tag: "SeparatePipeline")
+
+        if let clusterer = speakerClusterer, !segments.isEmpty {
+            let clusterResult = await clusterer.clusterSpeakers(
+                segments: segments, audioSamples: samples, sampleRate: sampleRate,
+                windowed: step.summary.windowCount != nil
+            )
+            segments = clusterResult.segments
+            embeddings = clusterResult.speakerEmbeddings
+        }
+        if let echoFilter, !segments.isEmpty {
+            segments = await echoFilter.filterEcho(segments: segments, systemSamples: samples, sampleRate: sampleRate)
+        }
+        return SystemSpeakers(
+            segments: SpeakerAttribution.fillDiarizationGaps(segments), embeddings: embeddings, summary: step.summary
         )
     }
 

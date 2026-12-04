@@ -73,6 +73,7 @@ extension App {
             }
         }
 
+        if let micPath { callTimelineStore.discardRecording(mergedPath: PathUtils.mergedPath(fromMicPath: micPath)) }
         sessionToStop?.stop {
             let fm = FileManager.default
             for path in [micPath, systemPath].compactMap({ $0 }) where fm.fileExists(atPath: path) {
