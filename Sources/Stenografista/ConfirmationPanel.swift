@@ -1,6 +1,25 @@
 import AppKit
 
 final class ConfirmationPanel: NSPanel {
+    struct Content {
+        var symbol: String
+        var title: String
+        var detail: String
+        var cancelTitle: String
+        var confirmTitle: String
+
+        static func consent(appName: String) -> Self {
+            Self(symbol: "dot.radiowaves.left.and.right", title: "Record this call?",
+                 detail: "\(appName) is using the microphone.", cancelTitle: "Ignore", confirmTitle: "Record")
+        }
+
+        static let discard = Self(
+            symbol: "trash", title: "Discard this recording?",
+            detail: "The audio recorded so far is deleted and cannot be recovered.",
+            cancelTitle: "Keep Recording", confirmTitle: "Discard"
+        )
+    }
+
     var onKeep: (() -> Void)?
     var onDiscard: (() -> Void)?
     var onBlacklist: ((String, String) -> Void)?
@@ -11,7 +30,7 @@ final class ConfirmationPanel: NSPanel {
     private var excludeCheckbox: NSButton?
     private var triggeringApp: TriggeringApp?
 
-    init(timeout: TimeInterval, triggeringApp: TriggeringApp? = nil) {
+    init(timeout: TimeInterval?, triggeringApp: TriggeringApp? = nil, content: Content? = nil) {
         self.triggeringApp = triggeringApp
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 120),
@@ -33,7 +52,7 @@ final class ConfirmationPanel: NSPanel {
             standardWindowButton(button)?.isHidden = true
         }
 
-        setupContent(timeout: timeout)
+        setupContent(content ?? .consent(appName: triggeringApp?.name ?? "An app"), timeout: timeout)
         guard let contentView else { return }
         contentView.layoutSubtreeIfNeeded()
         let size = NSSize(width: Self.width, height: contentView.fittingSize.height)
@@ -44,7 +63,7 @@ final class ConfirmationPanel: NSPanel {
 
     private static let width: CGFloat = 356
 
-    private func setupContent(timeout: TimeInterval) {
+    private func setupContent(_ content: Content, timeout: TimeInterval?) {
         let container = NSVisualEffectView()
         container.material = .popover
         container.state = .active
@@ -65,28 +84,27 @@ final class ConfirmationPanel: NSPanel {
         tile.layer?.cornerRadius = 8
         tile.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
         let icon = NSImageView()
-        icon.image = NSImage(systemSymbolName: "dot.radiowaves.left.and.right", accessibilityDescription: nil)
+        icon.image = NSImage(systemSymbolName: content.symbol, accessibilityDescription: nil)
         icon.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
         icon.contentTintColor = BrandColors.accent
         icon.translatesAutoresizingMaskIntoConstraints = false
         tile.addSubview(icon)
 
-        let titleLabel = NSTextField(labelWithString: "Record this call?")
+        let titleLabel = NSTextField(labelWithString: content.title)
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        let who = triggeringApp?.name ?? "An app"
-        let detailLabel = NSTextField(labelWithString: "\(who) is using the microphone.")
+        let detailLabel = NSTextField(wrappingLabelWithString: content.detail)
         detailLabel.font = .systemFont(ofSize: 12)
         detailLabel.textColor = .secondaryLabelColor
-        detailLabel.lineBreakMode = .byTruncatingTail
+        detailLabel.preferredMaxLayoutWidth = Self.width - 76
         let text = NSStackView(views: [titleLabel, detailLabel])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 1
 
-        let ignore = NSButton(title: "Ignore", target: self, action: #selector(discardTapped))
+        let ignore = NSButton(title: content.cancelTitle, target: self, action: #selector(discardTapped))
         ignore.controlSize = .large
         SettingsViewController.styleSecondary(ignore)
-        let record = NSButton(title: "Record", target: self, action: #selector(keepTapped))
+        let record = NSButton(title: content.confirmTitle, target: self, action: #selector(keepTapped))
         record.controlSize = .large
         record.bezelStyle = .push
         record.keyEquivalent = "\r"
@@ -136,7 +154,11 @@ final class ConfirmationPanel: NSPanel {
             ])
         }
 
-        startCountdown(timeout: timeout)
+        if let timeout {
+            startCountdown(timeout: timeout)
+        } else {
+            countdownBar.isHidden = true
+        }
     }
 
     private func startCountdown(timeout: TimeInterval) {
