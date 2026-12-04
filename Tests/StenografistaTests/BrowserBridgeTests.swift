@@ -1,0 +1,113 @@
+@testable import BrowserBridgeKit
+import Darwin
+import Foundation
+@testable import Stenografista
+import Testing
+
+@Test func bridgeRecognisesBrowserLaunches() {
+    let manifest = "/Users/x/Library/Application Support/Mozilla/NativeMessagingHosts/com.stenografista.speakers.json"
+    #expect(BrowserBridge.isHostInvocation(["app", manifest, "speakers@stenografista.com"]))
+    #expect(BrowserBridge.isHostInvocation(["app", "chrome-extension://abcdefghijklmnop/"]))
+    #expect(!BrowserBridge.isHostInvocation(["app"]))
+    #expect(!BrowserBridge.isHostInvocation(["app", manifest, "other@example.com"]))
+    #expect(!BrowserBridge.isHostInvocation(["app", "--call-names", "x.m4a"]))
+}
+
+@Test func bridgeFramesRoundTripThroughAPipe() {
+    var fds: [Int32] = [0, 0]
+    #expect(pipe(&fds) == 0)
+    defer { close(fds[0]); close(fds[1]) }
+    let message = Data(#"{"type":"hello","name":"Анна"}"#.utf8)
+    #expect(BrowserBridge.writeAll(fds[1], BrowserBridge.frame(message)))
+    #expect(BrowserBridge.readFrame(fds[0]) == message)
+}
+
+@Test func bridgeManifestPointsAtTheHelperAndDisappearsWithoutIt() throws {
+    let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let helper = home + "/Stenografista.app/Contents/MacOS/" + BrowserBridge.helperName
+    try FileManager.default.createDirectory(
+        atPath: URL(fileURLWithPath: helper).deletingLastPathComponent().path, withIntermediateDirectories: true
+    )
+    #expect(FileManager.default.createFile(atPath: helper, contents: Data(), attributes: [.posixPermissions: 0o755]))
+    try BrowserBridge.installHostManifests(hostPath: helper, home: home)
+    let path = home + "/Library/Application Support/Mozilla/NativeMessagingHosts/com.stenografista.speakers.json"
+    let data = try #require(FileManager.default.contents(atPath: path))
+    let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(json["type"] as? String == "stdio")
+    #expect(json["allowed_extensions"] as? [String] == ["speakers@stenografista.com"])
+    #expect(json["path"] as? String == helper)
+
+    try FileManager.default.removeItem(atPath: helper)
+    try BrowserBridge.installHostManifests(hostPath: helper, home: home)
+    #expect(!FileManager.default.fileExists(atPath: path))
+}
+
+@Test func bridgeTrustsOnlyProcessesFromTheSameAppBundle() {
+    #expect(BrowserBridge.bundleRoot(of: "/Applications/Stenografista.app/Contents/MacOS/stenografista-browser-host")
+        == "/Applications/Stenografista.app")
+    #expect(BrowserBridge.bundleRoot(of: "/usr/local/bin/stenografista") == nil)
+}
+
+@Test func bridgeHostNoticesAReplacedExecutable() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("host-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    try Data("old".utf8).write(to: URL(fileURLWithPath: path))
+    let before = BrowserBridgeHost.inode(of: path)
+    try Data("new".utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
+    #expect(before != nil)
+    #expect(BrowserBridgeHost.inode(of: path) != before)
+}
+
+@Test func bridgeServerLeavesAListeningSocketToItsOwner() throws {
+    let socketPath = FileManager.default.temporaryDirectory.appendingPathComponent("b\(UUID().uuidString.prefix(8)).sock").path
+    let owner = BrowserBridgeServer(store: CallTimelineStore(), socketPath: socketPath)
+    #expect(owner.start())
+    defer { owner.stop() }
+    let second = BrowserBridgeServer(store: CallTimelineStore(), socketPath: socketPath)
+    #expect(!second.start())
+    second.stop()
+    let fd = try #require(BrowserBridge.connectSocket(socketPath))
+    close(fd)
+}
+
+@Test func bridgeServerTracksConnectionAndIngestsStatus() throws {
+    let socketPath = FileManager.default.temporaryDirectory.appendingPathComponent("b\(UUID().uuidString.prefix(8)).sock").path
+    let server = BrowserBridgeServer(store: CallTimelineStore(), socketPath: socketPath)
+    #expect(server.start())
+    defer { server.stop() }
+    let fd = try #require(BrowserBridge.connectSocket(socketPath))
+    let hello: [String: Any] = ["type": "hello", "protocol": 1, "browser": "firefox", "extensionVersion": "0.2.0"]
+    let status: [String: Any] = ["type": "status", "protocol": 1, "tabId": 1, "frameId": 0, "payload": ["service": "meet"]]
+    #expect(BrowserBridge.writeAll(fd, try #require(BrowserBridge.line(hello))))
+    let reply = try #require(BrowserBridge.LineReader(fd: fd).next())
+    let state = try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+    #expect(state["type"] as? String == "app")
+    #expect(server.isConnected)
+    #expect(server.connectedBrowsers == ["firefox"])
+    #expect(BrowserBridge.writeAll(fd, try #require(BrowserBridge.line(status))))
+    for _ in 0..<50 where server.store.lastContact == nil { usleep(20_000) }
+    #expect(server.store.lastContact?.service == "meet")
+    close(fd)
+    for _ in 0..<50 where server.isConnected { usleep(20_000) }
+    #expect(!server.isConnected)
+}
+
+@Test func extensionHintShowsOnlyForBrowserCallsUntilSeenOrDismissed() throws {
+    let suite = "extension-offer-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let browser: (String) -> Bool = { $0 == "org.mozilla.firefox" }
+    let offer = { (app: String?, fromCall: Bool) in
+        BrowserExtensionOffer.shouldOfferHint(sourceBundleID: app, speakersFromCall: fromCall, defaults: defaults, isBrowser: browser)
+    }
+    #expect(offer("org.mozilla.firefox", false))
+    #expect(!offer("us.zoom.xos", false))
+    #expect(!offer(nil, false))
+    #expect(!offer("org.mozilla.firefox", true))
+    BrowserExtensionOffer.dismissHint(defaults)
+    #expect(!offer("org.mozilla.firefox", false))
+    defaults.removeObject(forKey: "browserExtensionHintDismissed")
+    BrowserExtensionOffer.markSeen(defaults)
+    #expect(!offer("org.mozilla.firefox", false))
+}

@@ -3,7 +3,7 @@ import ServiceManagement
 
 public final class SettingsViewController: NSObject {
     public enum Section: Int, CaseIterable {
-        case general, recognition, excludedApps, mcp
+        case general, recognition, excludedApps, mcp, browser
 
         var title: String {
             switch self {
@@ -11,6 +11,7 @@ public final class SettingsViewController: NSObject {
             case .recognition: return "Recognition"
             case .excludedApps: return "Excluded Apps"
             case .mcp: return "AI Agents"
+            case .browser: return "Browser"
             }
         }
 
@@ -20,6 +21,7 @@ public final class SettingsViewController: NSObject {
             case .recognition: return "waveform"
             case .excludedApps: return "nosign"
             case .mcp: return "point.3.connected.trianglepath.dotted"
+            case .browser: return "globe"
             }
         }
 
@@ -54,6 +56,8 @@ public final class SettingsViewController: NSObject {
     private var excludedAppsHeight: NSLayoutConstraint?
     private var removeExcludedButton: NSButton?
     private var mcpServerSwitch: NSSwitch?
+    private var firefoxDetail: NSTextField?
+    private var firefoxButton: NSButton?
     private var agentSwitches: [(agent: AgentRegistrar.Agent, toggle: NSSwitch, detail: NSTextField)] = []
 
     private let agentRegistrar: AgentRegistrar
@@ -89,6 +93,9 @@ public final class SettingsViewController: NSObject {
         panes[.recognition] = buildRecognitionView()
         panes[.excludedApps] = buildExcludedAppsView()
         panes[.mcp] = buildMCPView()
+        panes[.browser] = buildBrowserView()
+        NotificationCenter.default.addObserver(self, selector: #selector(browserExtensionChanged),
+                                               name: BrowserExtensionOffer.changed, object: nil)
         sttModelPopup?.setAccessibilityLabel("Speech Recognition Model")
         sttLanguagePopup?.setAccessibilityLabel("Speech Recognition Language")
         summaryModelPopup?.setAccessibilityLabel("Summary Model")
@@ -318,6 +325,53 @@ public final class SettingsViewController: NSObject {
         ], spacing: 8, sectionGap: 20)
     }
 
+    // MARK: - Browser
+
+    private func buildBrowserView() -> NSView {
+        let button = NSButton(title: "Get Extension\u{2026}", target: self, action: #selector(openExtensionPage))
+        firefoxButton = button
+        let firefox = SettingsForm.row("Firefox", detail: " ", control: button)
+        firefoxDetail = firefox.detail
+        let intro = SettingsForm.row(
+            "Names from browser calls",
+            detail: "In Google Meet and Jitsi Meet, the Stenografista Speakers extension tells the app who speaks and what "
+                + "each participant is called. Transcripts show names instead of Voice 1 and Voice 2.",
+            control: NSView()
+        )
+        let voices = SettingsForm.row(
+            "Voices only",
+            detail: "The app tells voices apart and names the people you have linked to a voice. "
+                + "Other participants stay Voice 1, Voice 2.",
+            control: NSView()
+        )
+        return SettingsForm.stack([
+            SettingsForm.group([intro.view, firefox.view, SettingsForm.row("Chrome", detail: "Later", control: NSView()).view]),
+            SettingsForm.note("Names and speaking times go only to this app. The extension sends nothing online."),
+            SettingsForm.section("Without the extension"),
+            SettingsForm.group([voices.view])
+        ], spacing: 8, sectionGap: 20)
+    }
+
+    private func reloadBrowserState() {
+        let connected = app?.browserBridge.isConnected ?? false
+        let seen = BrowserExtensionOffer.wasSeen()
+        if connected {
+            firefoxDetail?.stringValue = app?.browserBridge.extensionVersion.map { "Connected \u{00B7} version \($0)" } ?? "Connected"
+        } else {
+            firefoxDetail?.stringValue = seen ? "Installed, not connected now" : "Not installed"
+        }
+        firefoxButton?.title = seen ? "Open Page" : "Get Extension\u{2026}"
+        firefoxButton?.bezelColor = seen ? nil : BrandColors.accent
+    }
+
+    @objc private func browserExtensionChanged() {
+        reloadBrowserState()
+    }
+
+    @objc private func openExtensionPage() {
+        BrowserExtensionOffer.openPage()
+    }
+
     // MARK: - Helpers
 
     private func makeSwitch(_ action: Selector, _ label: String) -> NSSwitch {
@@ -393,6 +447,7 @@ public final class SettingsViewController: NSObject {
         }
         selectPopupItem(summaryModelPopup, matching: config.summaryModel)
         selectPopupItem(summaryLanguagePopup, matching: config.summaryLanguage)
+        reloadBrowserState()
     }
 
     private func reloadExcludedApps() {

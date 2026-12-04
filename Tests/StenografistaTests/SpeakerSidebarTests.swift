@@ -47,3 +47,34 @@ private func sidebarPill(_ label: String, personID: UUID? = nil, autoID: UUID? =
     #expect(pills.flatMap(\.transcriptLabels).sorted() == ["S1", "S2"])
     #expect(SpeakerSidebar(pills: pills, segments: []).recognizedCount == 1)
 }
+
+@Test func sidebarShowsEachCallParticipantSeparatelyAndSuggestsOnlyFreePeople() {
+    let pavel = UUID()
+    let dana = UUID()
+    let registry = MockSpeakerRegistry()
+    registry.entries = [
+        SpeakerEntry(id: pavel, label: "Pavel Example", fingerprints: [], updateCount: 0, lastUpdated: Date(),
+                     recordingCount: 0, isHost: false, modelId: nil, color: nil, callNames: ["Pavel E."]),
+        SpeakerEntry(id: dana, label: "Dana Example", fingerprints: [], updateCount: 0, lastUpdated: Date(),
+                     recordingCount: 0, isHost: false, modelId: nil, color: nil, callNames: ["Dana E."])
+    ]
+    var metadata = RecordingMetadata(createdAt: Date())
+    metadata.speakersFromCall = true
+    metadata.speakers = [
+        "S1": .init(callName: "Guest"),
+        "S2": .init(callName: "Guest"),
+        "S3": .init(callName: "Pavel E."),
+        "S4": .init(registryId: pavel, callName: "P. Example"),
+        "S5": .init(callName: "Dana E.")
+    ]
+    let pills = RecordingManagerWindow.buildPillModels(metadata: metadata, registry: registry)
+    let byLabel = Dictionary(uniqueKeysWithValues: pills.flatMap { pill in pill.transcriptLabels.map { ($0, pill) } })
+
+    #expect(byLabel["S1"]?.transcriptLabels == ["S1"])
+    #expect(byLabel["S2"]?.transcriptLabels == ["S2"])
+    #expect(byLabel["S1"]?.displayName == "Guest")
+    #expect(byLabel["S3"]?.suggestedPerson == nil)
+    #expect(byLabel["S4"]?.callName == "P. Example")
+    #expect(byLabel["S5"]?.suggestedPerson?.id == dana)
+    #expect(SpeakerSidebar(pills: pills, segments: []).unnamedCount == 4)
+}

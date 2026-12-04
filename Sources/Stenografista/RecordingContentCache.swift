@@ -138,6 +138,10 @@ enum SpeakerNameResolver {
                 }
             }
 
+            if personName == nil, label != "You", let callName = meta.callName {
+                personName = callName
+            }
+
             if personName == nil, !meta.noAuto, metadata?.allowsAutomaticNames ?? true, let registry,
                let embedding = meta.embedding,
                let match = registry.matchSpeaker(embedding: embedding) {

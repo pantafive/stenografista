@@ -1,7 +1,12 @@
 import AppKit
 import AVFoundation
+import BrowserBridgeKit
 import Foundation
 import Stenografista
+
+if BrowserBridge.isHostInvocation(CommandLine.arguments) {
+    BrowserBridgeHost().run()
+}
 
 #if DEBUG
 if CommandLine.arguments.dropFirst().first == "--render-shots" {
@@ -38,6 +43,44 @@ if CommandLine.arguments.dropFirst().first == "--time-tabs", CommandLine.argumen
     application.run()
 }
 #endif
+
+if CommandLine.arguments.dropFirst().first == "--call-names", CommandLine.arguments.count == 4,
+   CommandLine.arguments[3] == "--apply" {
+    guard let result = CallIdentityMatcher.apply(mergedPath: CommandLine.arguments[2]) else {
+        fputs("Nothing applied: needs transcript, metadata and _call.json beside the recording, " +
+              "and labels not already taken from the call timeline\n", stderr)
+        exit(1)
+    }
+    print("applied: \(result.names.count) of \(result.labels.count) labels named, clock shift \(Int(result.shiftMs)) ms")
+    exit(0)
+}
+
+if CommandLine.arguments.dropFirst().first == "--call-names", (3...4).contains(CommandLine.arguments.count) {
+    let mergedPath = CommandLine.arguments[2]
+    let callPath = CommandLine.arguments.count == 4 ? CommandLine.arguments[3] : CallIdentityMatcher.callFilePath(for: mergedPath)
+    let call: CallTimeline? = {
+        guard let data = FileManager.default.contents(atPath: callPath),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if root["calls"] != nil { return CallTimeline.load(fromCallFile: callPath) }
+        return CallTimeline.fromStatus(root["timeline"] != nil ? root : ["timeline": root])
+    }()
+    guard let call,
+          let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath)),
+          let transcript = try? SRTParser.parse(contentsOf: PathUtils.transcriptPath(for: mergedPath)) else {
+        fputs("Usage: --call-names <recording _merged.m4a path> [call timeline json]; needs transcript, metadata and a timeline\n", stderr)
+        exit(2)
+    }
+    let result = CallIdentityMatcher.match(transcript: transcript.segments, call: call, recordingStart: meta.createdAt)
+    print("clock shift: \(Int(result.shiftMs)) ms")
+    for m in result.labels {
+        let who = m.speaker.map { CallTimeline.displayName(ofSpeaker: $0) ?? $0 } ?? "-"
+        let verdict = m.name != nil ? "named" : "unnamed"
+        let numbers = String(format: "%5.0f s", m.talkMs / 1000)
+        let shares = String(format: "%.0f%% (next %.0f%%)", m.share * 100, m.runnerUpShare * 100)
+        print("\(m.label) \(numbers) -> \(who) \(shares) \(verdict)")
+    }
+    exit(0)
+}
 
 Log.configure(file: Log.appLogPath)
 

@@ -795,6 +795,8 @@ public final class MCPServer: @unchecked Sendable {
         case .transcript:
             RecordingMetadataStore.setSTTSettings(
                 RecordingMetadata.STTSettings(model: model, language: nil), at: metaPath)
+            RecordingMetadataStore.setCallNames(nil, at: metaPath)
+            CallIdentityMatcher.apply(mergedPath: mergedPath)
         case .summary:
             RecordingMetadataStore.setSummarySettings(
                 RecordingMetadata.SummarySettings(model: model, language: nil, customPrompt: nil), at: metaPath)
@@ -899,6 +901,9 @@ public final class MCPServer: @unchecked Sendable {
         if !alreadyAssigned, let embedding, !embedding.isEmpty {
             registry.addFingerprint(id: personId, embedding: embedding)
         }
+        CallVoiceEnrollment.linkAssignedLabels(
+            [label], mergedPath: item.mergedPath, personId: personId, registry: registry, recordingsDirectory: dir
+        )
         registry.flushPendingSaves()
         DispatchQueue.main.async {
             RecordingContentCache.invalidate(for: item.mergedPath)

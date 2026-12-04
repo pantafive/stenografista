@@ -66,7 +66,10 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
         let (attribution, input) = try await transcribeAndAttribute(
             m4aPath: m4aPath, trackExtractor: trackExtractor, sttSampleRate: sttSampleRate, onProgress: onProgress
         )
-        return try await diarizeAndLabel(attribution, input: input, sttSampleRate: sttSampleRate, onProgress: onProgress)
+        return try await diarizeAndLabel(
+            attribution, input: input, sttSampleRate: sttSampleRate,
+            callTimeline: CallTimelineContext.load(forRecording: m4aPath), onProgress: onProgress
+        )
     }
 
     @preconcurrency
@@ -213,12 +216,20 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
         _ attribution: Attribution,
         input: DiarizationInput,
         sttSampleRate: Int,
+        callTimeline: CallTimelineContext? = nil,
         onProgress: (@Sendable (PipelineProgress) -> Void)? = nil
     ) async throws -> PipelineResult {
         var labeledWords = attribution.labeledWords
         var speakers = attribution.speakers
         let wordAttributions = attribution.wordAttributions
         let originalAudioDuration = attribution.originalAudioDuration
+
+        if let callTimeline, !attribution.isSingleTrack, let result = try await labelFromCall(
+            callTimeline, attribution: attribution, systemSamples: input.systemSamples,
+            sttSampleRate: sttSampleRate, onProgress: onProgress
+        ) {
+            return result
+        }
 
         if let diarizer = speakerDiarizer {
             if let result = try await runDiarization(
@@ -250,6 +261,56 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
                               attributionDebug: debugReport)
     }
 
+    private func labelFromCall(
+        _ context: CallTimelineContext,
+        attribution: Attribution,
+        systemSamples: [Float],
+        sttSampleRate: Int,
+        onProgress: (@Sendable (PipelineProgress) -> Void)?
+    ) async throws -> PipelineResult? {
+        let themWords = attribution.labeledWords.filter { $0.speaker == "Them" }.map(\.word)
+        guard TranscriptionUtils.isTranscribable(systemSamples), !themWords.isEmpty,
+              let plan = CallTimelineAttribution.plan(
+                  context: context, systemWords: themWords,
+                  audioDuration: Double(systemSamples.count) / Double(sttSampleRate)
+              ) else { return nil }
+        let coverage = Int((plan.coverage * 100).rounded())
+        guard plan.isUsable else {
+            Log.info("Call timeline covers \(coverage)% of remote words — running diarization instead", tag: "MergedPipeline")
+            return nil
+        }
+        onProgress?(.diarizing)
+        Log.info("Call timeline: \(plan.speakerCount) speakers, clock shift \(Int(plan.shiftMs)) ms, " +
+            "\(coverage)% of remote words covered, \(plan.uncoveredRegions.count) uncovered stretches to diarize",
+            tag: "MergedPipeline")
+        var diarize: CallTimelineAttribution.Diarize?
+        if let diarizer = speakerDiarizer {
+            diarize = { masked in
+                let found = try await diarizedSegments(
+                    diarizer: diarizer, samples: masked, isSingleTrack: false, sttSampleRate: sttSampleRate
+                )
+                return CallTimelineAttribution.Diarized(
+                    segments: found.segments, embeddings: found.embeddings, summary: found.summary
+                )
+            }
+        }
+        let outcome = try await CallTimelineAttribution.label(
+            words: themWords, plan: plan, samples: systemSamples, sampleRate: sttSampleRate,
+            clusterer: speakerClusterer, diarize: diarize
+        )
+        let result = buildDiarizedResult(
+            labeledWords: attribution.labeledWords, diarizedLabels: outcome.labels, isSingleTrack: false,
+            originalAudioDuration: attribution.originalAudioDuration, rawEmbeddings: outcome.embeddings,
+            wordAttributions: attribution.wordAttributions, diarization: outcome.summary
+        )
+        return PipelineResult(
+            labeledWords: result.labeledWords, speakers: result.speakers, duration: result.duration,
+            speakerEmbeddings: result.speakerEmbeddings, attributionDebug: result.attributionDebug,
+            diarization: result.diarization, callNames: outcome.callNames.filter { result.speakers.contains($0.key) },
+            callVoiceSeconds: outcome.voiceSeconds.filter { result.speakers.contains($0.key) }
+        )
+    }
+
     // Threading debug data through diarization adds a parameter beyond the default limit
     // swiftlint:disable:next function_parameter_count
     private func runDiarization(
@@ -271,6 +332,32 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
         guard TranscriptionUtils.isTranscribable(diarizeSamples), !diarizeWords.isEmpty else { return nil }
 
         onProgress?(.diarizing)
+        let found = try await diarizedSegments(
+            diarizer: diarizer, samples: diarizeSamples, isSingleTrack: isSingleTrack, sttSampleRate: sttSampleRate
+        )
+        let diarizedLabels = assignDiarizedLabels(
+            segments: found.segments, diarizeWords: diarizeWords,
+            allowSingleSpeakerShortcut: !isSingleTrack && found.summary.windowCount == nil
+        )
+        return buildDiarizedResult(
+            labeledWords: labeledWords,
+            diarizedLabels: diarizedLabels,
+            isSingleTrack: isSingleTrack,
+            originalAudioDuration: originalAudioDuration,
+            rawEmbeddings: found.embeddings,
+            wordAttributions: wordAttributions,
+            echoFilterDecisions: found.echoDebug,
+            diarization: found.summary
+        )
+    }
+
+    private func diarizedSegments(
+        diarizer: SpeakerDiarizer,
+        samples diarizeSamples: [Float],
+        isSingleTrack: Bool,
+        sttSampleRate: Int
+    ) async throws -> (segments: [DiarizationSegment], embeddings: [String: [Float]]?,
+                       echoDebug: [EchoFilterDecision], summary: DiarizationSummary) {
         let trackLabel = isSingleTrack ? "single" : "system"
         Log.info("Running diarization on \(trackLabel) track for speaker IDs...", tag: "MergedPipeline")
         let step = try await DiarizationStep.run(
@@ -308,21 +395,7 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
         if !isSingleTrack {
             segments = SpeakerAttribution.fillDiarizationGaps(segments)
         }
-
-        let diarizedLabels = assignDiarizedLabels(
-            segments: segments, diarizeWords: diarizeWords,
-            allowSingleSpeakerShortcut: !isSingleTrack && step.summary.windowCount == nil
-        )
-        return buildDiarizedResult(
-            labeledWords: labeledWords,
-            diarizedLabels: diarizedLabels,
-            isSingleTrack: isSingleTrack,
-            originalAudioDuration: originalAudioDuration,
-            rawEmbeddings: rawEmbeddings,
-            wordAttributions: wordAttributions,
-            echoFilterDecisions: echoDebug,
-            diarization: step.summary
-        )
+        return (segments, rawEmbeddings, echoDebug, step.summary)
     }
 
     private func assignDiarizedLabels(

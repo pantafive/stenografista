@@ -184,13 +184,20 @@ final class PersonDetailView: NSView {
     var onRename: (() -> Void)?
     var onMerge: (() -> Void)?
     var onOpenRecording: ((String) -> Void)?
+    var onForgetCallName: ((String) -> Void)?
+    var onForgetVoice: (() -> Void)?
 
     private let avatarHolder = NSView()
     private var avatar: AvatarView?
     private let title = NSTextField(labelWithString: "")
     private let subtitle = NSTextField(labelWithString: "")
     private let actionButton = NSButton(title: "Rename\u{2026}", target: nil, action: nil)
+    private let namesSection = PersonDetailView.sectionLabel("Names in calls")
+    private let namesBox = GroupBoxView()
+    private let namesStack = NSStackView()
+    private let namesNote = NSTextField(wrappingLabelWithString: "")
     private let voiceSection = PersonDetailView.sectionLabel("Voice")
+    private let forgetVoiceButton = NSButton(title: "Forget Voice\u{2026}", target: nil, action: nil)
     private let voiceBox = GroupBoxView()
     private let samples = NSTextField(labelWithString: "")
     private let recordingsSection = PersonDetailView.sectionLabel("Recordings")
@@ -206,6 +213,8 @@ final class PersonDetailView: NSView {
     private var emptyText = "No recordings yet."
     private var recordingsBelowVoice = NSLayoutConstraint()
     private var recordingsBelowHeader = NSLayoutConstraint()
+    private var voiceBelowNames = NSLayoutConstraint()
+    private var voiceBelowHeader = NSLayoutConstraint()
 
     override var isFlipped: Bool { true }
 
@@ -223,18 +232,22 @@ final class PersonDetailView: NSView {
         actionButton.target = self
         actionButton.action = #selector(actionClicked)
         buildVoiceBox()
+        buildNamesBox()
         buildRecordingsTable()
         let names = NSStackView(views: [title, subtitle])
         names.orientation = .vertical
         names.alignment = .leading
         names.spacing = 2
-        for view in [avatarHolder, names, actionButton, voiceSection, voiceBox, recordingsSection, recordingsBox] as [NSView] {
+        for view in [avatarHolder, names, actionButton, namesSection, namesBox, namesNote, voiceSection, voiceBox,
+                     recordingsSection, recordingsBox] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         let content = layoutGuide()
         recordingsBelowVoice = recordingsSection.topAnchor.constraint(equalTo: voiceBox.bottomAnchor, constant: 28)
         recordingsBelowHeader = recordingsSection.topAnchor.constraint(equalTo: avatarHolder.bottomAnchor, constant: 40)
+        voiceBelowNames = voiceSection.topAnchor.constraint(equalTo: namesNote.bottomAnchor, constant: 28)
+        voiceBelowHeader = voiceSection.topAnchor.constraint(equalTo: avatarHolder.bottomAnchor, constant: 40)
         NSLayoutConstraint.activate([
             avatarHolder.topAnchor.constraint(equalTo: topAnchor, constant: 10),
             avatarHolder.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -245,7 +258,15 @@ final class PersonDetailView: NSView {
             names.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -12),
             actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -38),
             actionButton.centerYAnchor.constraint(equalTo: avatarHolder.centerYAnchor),
-            voiceSection.topAnchor.constraint(equalTo: avatarHolder.bottomAnchor, constant: 40),
+            namesSection.topAnchor.constraint(equalTo: avatarHolder.bottomAnchor, constant: 40),
+            namesSection.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            namesBox.topAnchor.constraint(equalTo: namesSection.bottomAnchor, constant: 8),
+            namesBox.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            namesBox.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            namesNote.topAnchor.constraint(equalTo: namesBox.bottomAnchor, constant: 6),
+            namesNote.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            namesNote.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            voiceBelowHeader,
             voiceSection.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             voiceBox.topAnchor.constraint(equalTo: voiceSection.bottomAnchor, constant: 8),
             voiceBox.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -334,18 +355,26 @@ final class PersonDetailView: NSView {
         let heading = NSTextField(labelWithString: "Voice samples")
         heading.font = .systemFont(ofSize: 13)
         let detail = NSTextField(wrappingLabelWithString:
-            "Each recording you confirm adds one. More samples, more reliable automatic names.")
+            "Lets the app name this person in calls without names. Each recording you confirm adds one.")
         detail.font = .systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
         detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         samples.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         samples.textColor = .secondaryLabelColor
         samples.setContentCompressionResistancePriority(.required, for: .horizontal)
+        forgetVoiceButton.controlSize = .small
+        forgetVoiceButton.bezelStyle = .push
+        forgetVoiceButton.target = self
+        forgetVoiceButton.action = #selector(forgetVoiceClicked)
         let text = NSStackView(views: [heading, detail])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 2
-        for view in [text, samples] as [NSView] {
+        let trailing = NSStackView(views: [samples, forgetVoiceButton])
+        trailing.orientation = .horizontal
+        trailing.spacing = 10
+        trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for view in [text, trailing] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             voiceBox.addSubview(view)
         }
@@ -353,13 +382,73 @@ final class PersonDetailView: NSView {
             text.topAnchor.constraint(equalTo: voiceBox.topAnchor, constant: 8),
             text.bottomAnchor.constraint(equalTo: voiceBox.bottomAnchor, constant: -8),
             text.leadingAnchor.constraint(equalTo: voiceBox.leadingAnchor, constant: 12),
-            samples.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 16),
-            samples.trailingAnchor.constraint(equalTo: voiceBox.trailingAnchor, constant: -12),
-            samples.centerYAnchor.constraint(equalTo: voiceBox.centerYAnchor)
+            trailing.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 16),
+            trailing.trailingAnchor.constraint(equalTo: voiceBox.trailingAnchor, constant: -12),
+            trailing.centerYAnchor.constraint(equalTo: voiceBox.centerYAnchor)
         ])
     }
 
-    func show(subject: Set<UUID>, name: String, color: NSColor, recordings: Int?, samples count: Int) {
+    private func buildNamesBox() {
+        namesStack.orientation = .vertical
+        namesStack.alignment = .leading
+        namesStack.spacing = 0
+        namesStack.translatesAutoresizingMaskIntoConstraints = false
+        namesBox.addSubview(namesStack)
+        namesNote.font = .systemFont(ofSize: 11)
+        namesNote.textColor = .secondaryLabelColor
+        NSLayoutConstraint.activate([
+            namesStack.topAnchor.constraint(equalTo: namesBox.topAnchor, constant: 2),
+            namesStack.bottomAnchor.constraint(equalTo: namesBox.bottomAnchor, constant: -2),
+            namesStack.leadingAnchor.constraint(equalTo: namesBox.leadingAnchor, constant: 12),
+            namesStack.trailingAnchor.constraint(equalTo: namesBox.trailingAnchor, constant: -8)
+        ])
+    }
+
+    private func setCallNames(_ callNames: [String], personName: String) {
+        namesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, callName) in callNames.enumerated() {
+            if index > 0 {
+                let line = NSBox()
+                line.boxType = .separator
+                namesStack.addArrangedSubview(line)
+                line.widthAnchor.constraint(equalTo: namesStack.widthAnchor).isActive = true
+            }
+            let label = NSTextField(labelWithString: callName)
+            label.font = .systemFont(ofSize: 13)
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            let remove = PersonCallNameButton(title: "", target: self, action: #selector(forgetCallNameClicked(_:)))
+            remove.callName = callName
+            remove.bezelStyle = .circular
+            remove.controlSize = .small
+            remove.image = NSImage(systemSymbolName: "minus", accessibilityDescription: "Stop using \(callName)")
+            remove.toolTip = "Stop using this name"
+            let row = NSStackView(views: [label, NSView(), remove])
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            namesStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: namesStack.widthAnchor).isActive = true
+        }
+        namesNote.stringValue = "A call participant with one of these names shows as \(personName)."
+        let hasNames = !callNames.isEmpty
+        for view in [namesSection, namesBox, namesNote] { view.isHidden = !hasNames }
+        voiceBelowNames.isActive = false
+        voiceBelowHeader.isActive = false
+        voiceBelowNames.isActive = hasNames
+        voiceBelowHeader.isActive = !hasNames
+    }
+
+    @objc private func forgetCallNameClicked(_ sender: PersonCallNameButton) {
+        onForgetCallName?(sender.callName)
+    }
+
+    @objc private func forgetVoiceClicked() {
+        onForgetVoice?()
+    }
+
+    func show(subject: Set<UUID>, name: String, color: NSColor, recordings: Int?, samples count: Int, callNames: [String] = []) {
         let sameSubject = subject == shownSubject && !mergeMode
         mergeMode = false
         emptyText = "No recordings yet."
@@ -367,8 +456,10 @@ final class PersonDetailView: NSView {
         title.stringValue = name
         actionButton.title = "Rename\u{2026}"
         samples.stringValue = "\(count) of \(SpeakerRegistry.maxFingerprints)"
+        forgetVoiceButton.isHidden = count == 0
         setSubtitle(recordings: recordings, seconds: nil)
         for view in [voiceSection, voiceBox, recordingsSection, recordingsBox] { view.isHidden = false }
+        setCallNames(callNames, personName: name)
         recordingsBelowHeader.isActive = false
         recordingsBelowVoice.isActive = true
         shownSubject = subject
@@ -383,7 +474,7 @@ final class PersonDetailView: NSView {
         title.stringValue = "\(count) people selected"
         subtitle.stringValue = names.joined(separator: ", ")
         actionButton.title = "Merge\u{2026}"
-        for view in [voiceSection, voiceBox] { view.isHidden = true }
+        for view in [voiceSection, voiceBox, namesSection, namesBox, namesNote] { view.isHidden = true }
         for view in [recordingsSection, recordingsBox] { view.isHidden = false }
         recordingsBelowVoice.isActive = false
         recordingsBelowHeader.isActive = true
@@ -527,4 +618,8 @@ private final class PersonRecordingCell: NSTableCellView {
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .pointingHand)
     }
+}
+
+final class PersonCallNameButton: NSButton {
+    var callName = ""
 }

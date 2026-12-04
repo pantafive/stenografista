@@ -7,6 +7,9 @@ public protocol SpeakerRegistering: AnyObject, Sendable {
     func matchSpeaker(embedding: [Float]) -> (entry: SpeakerEntry, similarity: Float)?
     func addSpeaker(embedding: [Float], label: String?, isHost: Bool) -> UUID
     func addFingerprint(id: UUID, embedding: [Float])
+    func addCallName(id: UUID, callName: String)
+    func removeCallName(id: UUID, callName: String)
+    func clearFingerprints(id: UUID)
     func setLabel(id: UUID, label: String?)
     func setColor(id: UUID, color: String?)
     func removeSpeaker(id: UUID)
@@ -28,6 +31,7 @@ public struct SpeakerEntry: Sendable, Equatable {
     public var isHost: Bool
     public var modelId: String?
     public var color: String?
+    public var callNames: [String]
 
     public init(
         id: UUID,
@@ -38,7 +42,8 @@ public struct SpeakerEntry: Sendable, Equatable {
         recordingCount: Int,
         isHost: Bool,
         modelId: String?,
-        color: String?
+        color: String?,
+        callNames: [String] = []
     ) {
         self.id = id
         self.label = label
@@ -49,6 +54,7 @@ public struct SpeakerEntry: Sendable, Equatable {
         self.isHost = isHost
         self.modelId = modelId
         self.color = color
+        self.callNames = callNames
     }
 
     public var centroid: [Float] {
@@ -78,7 +84,7 @@ public struct SpeakerEntry: Sendable, Equatable {
 extension SpeakerEntry: Codable {
     private enum CodingKeys: String, CodingKey {
         case id, label, fingerprints, embedding, updateCount, lastUpdated
-        case recordingCount, isHost, modelId, color
+        case recordingCount, isHost, modelId, color, callNames
     }
 
     public init(from decoder: Decoder) throws {
@@ -98,6 +104,7 @@ extension SpeakerEntry: Codable {
         isHost = try c.decode(Bool.self, forKey: .isHost)
         modelId = try c.decodeIfPresent(String.self, forKey: .modelId)
         color = try c.decodeIfPresent(String.self, forKey: .color)
+        callNames = try c.decodeIfPresent([String].self, forKey: .callNames) ?? []
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -111,6 +118,7 @@ extension SpeakerEntry: Codable {
         try c.encode(isHost, forKey: .isHost)
         try c.encodeIfPresent(modelId, forKey: .modelId)
         try c.encodeIfPresent(color, forKey: .color)
+        if !callNames.isEmpty { try c.encode(callNames, forKey: .callNames) }
     }
 }
 
@@ -268,6 +276,52 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
+    public func addCallName(id: UUID, callName: String) {
+        let key = Self.callNameKey(callName)
+        guard !key.isEmpty else { return }
+        let added = lock.withLock { () -> Bool in
+            guard var entry = entries[id], !entry.callNames.contains(where: { Self.callNameKey($0) == key }) else { return false }
+            entry.callNames.append(callName)
+            entries[id] = entry
+            return true
+        }
+        guard added else { return }
+        save()
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        Log.info("Linked a call name to speaker \(id)", tag: "SpeakerRegistry")
+    }
+
+    public func removeCallName(id: UUID, callName: String) {
+        let key = Self.callNameKey(callName)
+        let removed = lock.withLock { () -> Bool in
+            guard var entry = entries[id], entry.callNames.contains(where: { Self.callNameKey($0) == key }) else { return false }
+            entry.callNames.removeAll { Self.callNameKey($0) == key }
+            entries[id] = entry
+            return true
+        }
+        guard removed else { return }
+        save()
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        Log.info("Removed a call name from speaker \(id)", tag: "SpeakerRegistry")
+    }
+
+    public func clearFingerprints(id: UUID) {
+        lock.withLock {
+            guard var entry = entries[id] else { return }
+            entry.fingerprints = []
+            entry.updateCount += 1
+            entry.lastUpdated = Date()
+            entries[id] = entry
+        }
+        save()
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+        Log.info("Cleared voice samples of speaker \(id)", tag: "SpeakerRegistry")
+    }
+
+    public static func callNameKey(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     public func setColor(id: UUID, color: String?) {
         lock.withLock {
             guard var entry = entries[id] else { return }
@@ -322,6 +376,10 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
             }
             if target.color == nil, let sourceColor = source.color {
                 target.color = sourceColor
+            }
+            for name in source.callNames
+            where !target.callNames.contains(where: { Self.callNameKey($0) == Self.callNameKey(name) }) {
+                target.callNames.append(name)
             }
 
             entries[targetId] = target

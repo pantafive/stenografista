@@ -136,6 +136,22 @@ public enum RecordingMetadataStore {
         try? save(meta, to: path)
     }
 
+    public static func setCallNames(_ names: [String: String]?, voiceSeconds: [String: Double]? = nil, at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var meta = load(from: path), names != nil || meta.speakersFromCall else { return }
+        meta.speakersFromCall = names != nil
+        var speakers = meta.speakers ?? [:]
+        for label in Set(speakers.keys).union((names ?? [:]).keys).union((voiceSeconds ?? [:]).keys) {
+            var entry = speakers[label] ?? RecordingMetadata.SpeakerMeta()
+            entry.callName = names?[label]
+            entry.voiceSeconds = voiceSeconds?[label]
+            speakers[label] = entry
+        }
+        meta.speakers = speakers.isEmpty ? meta.speakers : speakers
+        try? save(meta, to: path)
+    }
+
     public static func clearSpeakers(at path: String) {
         lock.lock()
         defer { lock.unlock() }

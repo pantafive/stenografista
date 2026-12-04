@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Steno loopback</title>
+<script>
+  window.__stenoHookSource = window.__steno ? 'extension' : 'page';
+  window.__stenoForceAnalyser = new URLSearchParams(location.search).has('analyser');
+  if (!window.__steno) {
+    document.write('<script src="../src/timeline.js"><\/script><script src="../src/hook.js"><\/script><script src="../src/meet.js"><\/script>');
+  }
+</script>
+</head>
+<body>
+<button id="start">Start</button>
+<pre id="out">Three synthetic speakers over a local WebRTC loopback. Press Start; result in ~10 s.</pre>
+<script>
+  const SCRIPT = {
+    A: [[500, 2500], [8000, 9000]],
+    B: [[3000, 5000], [8000, 9000]],
+    C: [[5500, 7500]],
+  };
+  const TOLERANCE_MS = 400;
+  const MEET = new URLSearchParams(location.search).has('meet');
+  const NAMES = { A: 'Alice Example', B: 'Bob Example', C: 'Carol Example' };
+  const out = document.getElementById('out');
+
+  async function run() {
+    const ctx = new AudioContext();
+    const tx = new RTCPeerConnection();
+    const rx = new RTCPeerConnection();
+    const local = (c) => new RTCIceCandidate({ ...c.toJSON(), candidate: c.candidate.replace(/\S+\.local/, '127.0.0.1') });
+    tx.onicecandidate = (e) => e.candidate && rx.addIceCandidate(local(e.candidate));
+    rx.onicecandidate = (e) => e.candidate && tx.addIceCandidate(local(e.candidate));
+    const announce = tx.createDataChannel('fake-meeting-state');
+    const collections = tx.createDataChannel('collections');
+    const trackToName = new Map();
+    let freq = 220;
+    const gains = {};
+    for (const name of Object.keys(SCRIPT)) {
+      const osc = ctx.createOscillator();
+      osc.frequency.value = (freq += 110);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      const dst = ctx.createMediaStreamDestination();
+      osc.connect(gain).connect(dst);
+      osc.start();
+      gains[name] = gain;
+      const sender = tx.addTrack(dst.stream.getAudioTracks()[0], dst.stream);
+      trackToName.set(sender.track.id, name);
+    }
+    const midToName = new Map();
+    rx.ontrack = (e) => {
+      const el = new Audio();
+      el.muted = true;
+      el.srcObject = new MediaStream([e.track]);
+      el.play().catch(() => {});
+    };
+    await tx.setLocalDescription();
+    await rx.setRemoteDescription(tx.localDescription);
+    await rx.setLocalDescription();
+    await tx.setRemoteDescription(rx.localDescription);
+    for (const t of tx.getTransceivers()) midToName.set(t.mid, trackToName.get(t.sender.track.id));
+    out.textContent = 'connecting';
+    tx.addEventListener('icecandidate', (e) => e.candidate && (out.textContent += `\ncandidate ${e.candidate.candidate}`));
+    rx.addEventListener('connectionstatechange', () => (out.textContent += `\nrx ${rx.connectionState}`));
+    await new Promise((r) => {
+      const check = () => (rx.connectionState === 'connected' ? r() : setTimeout(check, 50));
+      check();
+    });
+
+    const varint = (n) => { const o = []; while (n > 0x7f) { o.push((n & 0x7f) | 0x80); n = Math.floor(n / 128); } o.push(n); return o; };
+    const pb = (msg) => Object.entries(msg).flatMap(([f, raw]) => (Array.isArray(raw) ? raw : [raw]).flatMap((v) => {
+      if (typeof v === 'number') return [...varint(f * 8), ...varint(v)];
+      const bytes = typeof v === 'string' ? [...new TextEncoder().encode(v)] : pb(v);
+      return [...varint(f * 8 + 2), ...varint(bytes.length), ...bytes];
+    }));
+    const sources = new Map();
+    for (let i = 0; i < 40 && sources.size < 3; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      for (const t of rx.getTransceivers()) {
+        const ss = t.receiver.getSynchronizationSources()[0];
+        if (ss) sources.set(midToName.get(t.mid), ss.source);
+      }
+    }
+    for (const [name, source] of sources) {
+      const tag = `spaces/test/devices/${name}`;
+      announce.send(Uint8Array.from([0x10, ...varint(source), 0x1a, tag.length, ...new TextEncoder().encode(tag)]));
+    }
+    const announceMeet = async () => {
+      const event = pb({ 1: { 2: {
+        3: { 2: [...sources].map(([name, source]) => ({ 2: 1, 4: String(source), 6: `spaces/test/devices/${name}` })) },
+        13: { 1: { 2: [...sources.keys()].map((name) => ({ 1: `spaces/test/devices/${name}`, 2: NAMES[name] })) } },
+      } } });
+      const zipped = await new Response(new Blob([Uint8Array.from(event)]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer();
+      collections.send(zipped);
+    };
+
+    const t0 = performance.timeOrigin + performance.now();
+    const base = ctx.currentTime + 0.05;
+    for (const [name, spans] of Object.entries(SCRIPT)) {
+      for (const [a, b] of spans) {
+        gains[name].gain.setValueAtTime(0.5, base + a / 1000);
+        gains[name].gain.setValueAtTime(0, base + b / 1000);
+      }
+    }
+    if (MEET) setTimeout(announceMeet, 1000);
+    await new Promise((r) => setTimeout(r, 10500));
+
+    const result = window.__steno.export();
+    const rxKeyToName = new Map();
+    for (const t of rx.getTransceivers()) {
+      rxKeyToName.set(t.receiver.track.id.replace(/[{}]/g, '').slice(0, 8), midToName.get(t.mid));
+    }
+    const got = result.segments.map((s) => ({
+      name: rxKeyToName.get(s.key.split('/').pop()),
+      label: s.speaker,
+      a: s.startMs - t0,
+      b: s.endMs - t0,
+    }));
+    const failures = [];
+    for (const [name, spans] of Object.entries(SCRIPT)) {
+      const mine = got.filter((g) => g.name === name);
+      if (mine.length !== spans.length) failures.push(`${name}: ${mine.length} segments, want ${spans.length}`);
+      spans.forEach(([a, b], i) => {
+        const g = mine[i];
+        if (g && (Math.abs(g.a - a) > TOLERANCE_MS || Math.abs(g.b - b) > TOLERANCE_MS)) {
+          failures.push(`${name}#${i}: ${Math.round(g.a)}–${Math.round(g.b)} vs ${a}–${b}`);
+        }
+      });
+    }
+    if (MEET) {
+      for (const g of got) if (g.label !== NAMES[g.name]) failures.push(`meet: ${g.name} labelled ${g.label}`);
+    } else if (got.some((g) => !/^Speaker \d$/.test(g.label))) failures.push('unexpected names without Meet announcements');
+    if (!result.self || result.self.segments.length < 3) failures.push(`self: ${result.self ? result.self.segments.length : 'no'} segments of outgoing speech`);
+    if (!result.self || !result.self.mute.length || result.self.mute[0].state !== 'sending') failures.push(`self: mute log ${JSON.stringify(result.self && result.self.mute)}`);
+    const verdict = failures.length ? `FAIL\n${failures.join('\n')}` : 'PASS';
+    window.__stenoResult = { verdict, hookSource: window.__stenoHookSource, levelSource: result.levelSource, got };
+    out.textContent = `${verdict}\nhook=${window.__stenoHookSource} levelSource=${JSON.stringify(result.levelSource)}\n` +
+      got.map((g) => `${g.name} ${Math.round(g.a)}–${Math.round(g.b)}`).join('\n') +
+      `\n\n${JSON.stringify(result, null, 2)}`;
+    document.title = `Steno loopback: ${verdict.split('\n')[0]}`;
+    console.log('[Steno test]', verdict);
+  }
+
+  const start = () => run().catch((e) => {
+    window.__stenoResult = { verdict: `ERROR ${e}` };
+    out.textContent = `ERROR ${e.stack}`;
+  });
+  document.getElementById('start').onclick = start;
+  if (new URLSearchParams(location.search).has('auto')) start();
+</script>
+</body>
+</html>

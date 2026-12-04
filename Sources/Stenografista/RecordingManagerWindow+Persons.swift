@@ -169,6 +169,8 @@ extension RecordingManagerWindow {
         detail.onRename = { [weak self] in self?.renameSelectedPerson() }
         detail.onMerge = { [weak self] in self?.mergeSelectedPersons() }
         detail.onOpenRecording = { [weak self] path in self?.openRecording(path) }
+        detail.onForgetCallName = { [weak self] callName in self?.forgetCallNameOfSelectedPerson(callName) }
+        detail.onForgetVoice = { [weak self] in self?.forgetVoiceOfSelectedPerson() }
         personDetailView = detail
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
@@ -195,7 +197,8 @@ extension RecordingManagerWindow {
             detail.showSelection(subject: ids, names: persons.map(displayName))
         } else {
             detail.show(subject: ids, name: displayName(entry), color: personColor(entry),
-                         recordings: personIndex?.count(of: entry.id), samples: entry.fingerprints.count)
+                         recordings: personIndex?.count(of: entry.id), samples: entry.fingerprints.count,
+                         callNames: entry.callNames)
         }
         guard let index = personIndex else { return }
         let generation = UUID()
@@ -211,6 +214,52 @@ extension RecordingManagerWindow {
                 }
             }
         }
+    }
+
+    // MARK: - Names in calls and voice
+
+    func forgetCallNameOfSelectedPerson(_ callName: String) {
+        guard let entry = selectedPersons().first, selectedPersons().count == 1,
+              let registry = app?.pipeline?.speakerRegistry else { return }
+        let name = displayName(entry)
+        let directory = cachedConfig.resolvedOutputDirectory
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let count = CallVoiceEnrollment.recordingCount(withCallName: callName, linkedTo: entry.id, in: directory)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                let alert = NSAlert.branded()
+                alert.messageText = "Stop using \u{201C}\(callName)\u{201D} for \(name)?"
+                alert.informativeText = (count == 1 ? "1 recording" : "\(count) recordings")
+                    + " will show \u{201C}\(callName)\u{201D} again, and later calls will too. "
+                    + "The voice samples stay; Forget Voice resets them."
+                alert.addButton(withTitle: "Stop Using")
+                alert.addButton(withTitle: "Cancel")
+                guard alert.runModal() == .alertFirstButtonReturn else { return }
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    CallVoiceEnrollment.forget(callName: callName, of: entry.id, registry: registry, recordingsDirectory: directory)
+                    DispatchQueue.main.async { [weak self] in
+                        self?.reloadPersons()
+                        self?.refreshSpeakerBar()
+                    }
+                }
+            }
+        }
+    }
+
+    func forgetVoiceOfSelectedPerson() {
+        guard let entry = selectedPersons().first, selectedPersons().count == 1,
+              let registry = app?.pipeline?.speakerRegistry else { return }
+        let name = displayName(entry)
+        let alert = NSAlert.branded()
+        alert.messageText = "Forget the voice of \(name)?"
+        alert.informativeText = "The app stops naming \(name) by voice until you confirm them in a recording again. "
+            + "Names in calls keep working."
+        alert.addButton(withTitle: "Forget")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        registry.clearFingerprints(id: entry.id)
+        reloadPersons()
+        refreshSpeakerBar()
     }
 
     // MARK: - Actions

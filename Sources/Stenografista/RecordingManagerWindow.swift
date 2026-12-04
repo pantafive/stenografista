@@ -117,6 +117,10 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var listAboveDock: NSLayoutConstraint?
     var listAboveBottom: NSLayoutConstraint?
     var speakerRowViews: [String: NSView] = [:]
+    var speakerLinkUndo: SpeakerLinkUndo?
+    var speakerOtherLabels: [String] = []
+    var silentSpeakersExpanded = false
+    var personChooserPopover: NSPopover?
 
     var recordingsScrollView: NSScrollView?
 
