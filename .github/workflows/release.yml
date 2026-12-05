@@ -64,10 +64,20 @@ jobs:
           printf 'VERSION=%s\nPUBLISH=true\nBUILD=%s\n' "$VERSION" "$BUILD" >> "$GITHUB_ENV"
 
       - name: Toolchain
+        id: toolchain
         if: env.BUILD == 'true'
         run: |
           xcodebuild -version
           xcodebuild -downloadComponent MetalToolchain
+          echo "xcode=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_OUTPUT"
+
+      # Dependencies prebuilt on main by the release cache workflow; read-only here.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.BUILD == 'true'
+        with:
+          path: .build
+          key: spm-release-${{ runner.os }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-release-${{ runner.os }}-
 
       - name: Signing keychain
         if: env.BUILD == 'true'
