@@ -45,7 +45,7 @@ Requires macOS 14.2 or later on Apple Silicon. On first run macOS asks for Micro
 
 ### Browser calls
 
-- In Google Meet and Jitsi Meet, the [Stenografista Speakers](https://addons.mozilla.org/firefox/addon/stenografista/) extension for Firefox tells the app who speaks and what each participant is called, so the transcript shows names instead of Voice 1 and Voice 2.
+- In Google Meet and Jitsi Meet, the [Stenografista extension](https://stenografista.com/extension/) for Firefox tells the app who speaks and what each participant is called, so the transcript shows names instead of Voice 1 and Voice 2.
 - After you link a call name to a person, earlier and later calls with that name show the person.
 - Settings › Browser shows whether the extension is connected. Without it the app tells voices apart as before.
 

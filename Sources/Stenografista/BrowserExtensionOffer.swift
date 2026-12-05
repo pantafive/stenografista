@@ -1,7 +1,7 @@
 import AppKit
 
 public enum BrowserExtensionOffer {
-    public static let pageURL = URL(string: "https://addons.mozilla.org/firefox/addon/stenografista/")!
+    public static let pageURL = URL(string: "https://stenografista.com/extension/")!
     static let seenKey = "browserExtensionSeen"
     static let hintDismissedKey = "browserExtensionHintDismissed"
     public static let changed = Notification.Name("BrowserExtensionOfferChanged")

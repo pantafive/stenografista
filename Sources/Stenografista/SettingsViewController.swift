@@ -334,7 +334,7 @@ public final class SettingsViewController: NSObject {
         firefoxDetail = firefox.detail
         let intro = SettingsForm.row(
             "Names from browser calls",
-            detail: "In Google Meet and Jitsi Meet, the Stenografista Speakers extension tells the app who speaks and what "
+            detail: "In Google Meet and Jitsi Meet, the Stenografista extension tells the app who speaks and what "
                 + "each participant is called. Transcripts show names instead of Voice 1 and Voice 2.",
             control: NSView()
         )

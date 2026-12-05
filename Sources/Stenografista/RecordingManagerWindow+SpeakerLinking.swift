@@ -169,7 +169,7 @@ extension RecordingManagerWindow {
         close.toolTip = "Don\u{2019}t Show Again"
         let header = NSStackView(views: [title, NSView(), close])
         header.orientation = .horizontal
-        let text = NSTextField(wrappingLabelWithString: "This call ran in a browser. With the Stenografista Speakers extension, "
+        let text = NSTextField(wrappingLabelWithString: "This call ran in a browser. With the Stenografista extension for Firefox, "
             + "the next call shows each participant\u{2019}s name here instead of Voice 1.")
         text.font = .systemFont(ofSize: 12)
         text.textColor = .secondaryLabelColor

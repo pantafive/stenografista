@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Stenografista Speakers",
-  "version": "0.3.1",
+  "name": "Stenografista",
+  "version": "0.3.2",
   "description": "Tells Stenografista on this Mac who speaks in a browser call, so transcripts carry participant names.",
   "browser_specific_settings": {
     "gecko": {
@@ -25,7 +25,7 @@
       "16": "icons/idle-16.png",
       "32": "icons/idle-32.png"
     },
-    "default_title": "Stenografista Speakers",
+    "default_title": "Stenografista",
     "default_popup": "popup.html"
   },
   "background": {
