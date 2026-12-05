@@ -1,4 +1,4 @@
-# Stenografista Speakers privacy policy
+# Stenografista browser extension privacy policy
 
 The extension runs on Google Meet and Jitsi Meet pages. During a call it reads the participant names shown by the call
 and the moments when each participant speaks.

@@ -1,4 +1,4 @@
-# Stenografista Speakers
+# Stenografista browser extension
 
 Firefox extension (140+) that tells Stenografista who speaks in a browser call. It reads the participants the call
 service shows and the audio level of every remote participant, builds a "who spoke when" timeline and hands it to the
@@ -6,7 +6,7 @@ app on the same Mac. The app uses the timeline to name transcript speakers; with
 
 Supported: Google Meet (names and per-person audio), Jitsi Meet (names from the page).
 
-Install: [addons.mozilla.org/firefox/addon/stenografista](https://addons.mozilla.org/firefox/addon/stenografista/).
+Install: [stenografista.com/extension](https://stenografista.com/extension/).
 Privacy: [PRIVACY.md](PRIVACY.md).
 
 ## How it connects

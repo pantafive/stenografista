@@ -59,11 +59,11 @@ function render(tabId) {
 }
 
 function title(t, live) {
-  if (t && t.status.late) return 'Stenografista Speakers: this tab opened before the extension loaded — reload it before the next call';
-  if (!live) return 'Stenografista Speakers: no call with remote audio in this tab';
+  if (t && t.status.late) return 'Stenografista: this tab opened before the extension loaded — reload it before the next call';
+  if (!live) return 'Stenografista: no call with remote audio in this tab';
   const names = t.status.speakers.map((s) => s.label).join(', ');
   const saving = app.ok ? (app.recording ? 'Stenografista is recording' : 'connected to Stenografista') : 'Stenografista not reachable';
-  return `Stenografista Speakers: ${names || 'nobody has spoken yet'} — ${saving}`;
+  return `Stenografista: ${names || 'nobody has spoken yet'} — ${saving}`;
 }
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
