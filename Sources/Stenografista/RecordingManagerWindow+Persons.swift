@@ -235,12 +235,10 @@ extension RecordingManagerWindow {
                 alert.addButton(withTitle: "Stop Using")
                 alert.addButton(withTitle: "Cancel")
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self.changeReversibly { change in
                     CallVoiceEnrollment.forget(callName: callName, of: entry.id, registry: registry, recordingsDirectory: directory)
-                    DispatchQueue.main.async { [weak self] in
-                        self?.reloadPersons()
-                        self?.refreshSpeakerBar()
-                    }
+                    change.actionName = "Stop Using Call Name"
+                    change.title = "Stopped using \u{201C}\(callName)\u{201D} for \(name)."
                 }
             }
         }
@@ -257,9 +255,11 @@ extension RecordingManagerWindow {
         alert.addButton(withTitle: "Forget")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        registry.clearFingerprints(id: entry.id)
-        reloadPersons()
-        refreshSpeakerBar()
+        changeReversibly { change in
+            registry.clearFingerprints(id: entry.id)
+            change.actionName = "Forget Voice"
+            change.title = "Forgot the voice of \(name)."
+        }
     }
 
     // MARK: - Actions
@@ -334,13 +334,18 @@ extension RecordingManagerWindow {
         guard let entry = selectedPersons().first, !entry.isHost, let window else { return }
         let alert = NSAlert.branded()
         alert.messageText = "Delete \(displayName(entry))?"
-        alert.informativeText = "This cannot be undone. Existing transcripts will not be affected."
+        alert.informativeText = "Existing transcripts will not be affected."
         alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
         alert.alertStyle = .warning
+        let name = displayName(entry)
         alert.beginSheetModal(for: window) { [weak self] response in
-            guard response == .alertFirstButtonReturn else { return }
-            self?.app?.pipeline?.speakerRegistry?.removeSpeaker(id: entry.id)
+            guard response == .alertFirstButtonReturn, let registry = self?.app?.pipeline?.speakerRegistry else { return }
+            self?.changeReversibly { change in
+                registry.removeSpeaker(id: entry.id)
+                change.actionName = "Delete Person"
+                change.title = "Deleted \(name)."
+            }
         }
     }
 
@@ -364,8 +369,13 @@ extension RecordingManagerWindow {
                 self.loadContentForSelectedTab()
                 self.refreshSpeakerBar()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.reloadPersons() }
-            } else if !name.isEmpty {
-                self.app?.pipeline?.speakerRegistry?.setLabel(id: entry.id, label: name)
+            } else if !name.isEmpty, name != entry.label, let registry = self.app?.pipeline?.speakerRegistry {
+                let oldName = self.displayName(entry)
+                self.changeReversibly { change in
+                    registry.setLabel(id: entry.id, label: name)
+                    change.actionName = "Rename Person"
+                    change.title = "Renamed \(oldName) to \(name)."
+                }
             }
         }
     }
@@ -385,7 +395,7 @@ extension RecordingManagerWindow {
         alert.messageText = "Merge \(persons.count) people?"
         alert.informativeText = persons.map { "\(displayName($0)) \u{2014} \(Self.recordingsText(indexedCount($0)))" }
             .joined(separator: "\n")
-            + "\n\nVoice profiles are combined and every recording is reassigned to the person you keep. This cannot be undone."
+            + "\n\nVoice profiles are combined and every recording is reassigned to the person you keep."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Merge")
         alert.addButton(withTitle: "Cancel")
@@ -420,7 +430,7 @@ extension RecordingManagerWindow {
             return
         }
         alert.messageText = "Merge \(displayName(source)) into\u{2026}"
-        alert.informativeText = "Voice profiles are combined and all recordings are updated. This cannot be undone."
+        alert.informativeText = "Voice profiles are combined and all recordings are updated."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Merge")
         alert.addButton(withTitle: "Cancel")
@@ -440,20 +450,19 @@ extension RecordingManagerWindow {
     }
 
     func mergePersons(_ sourceIds: [UUID], into targetId: UUID) {
-        let outputDir = app?.config.resolvedOutputDirectory ?? ""
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let registry = self?.app?.pipeline?.speakerRegistry else { return }
+        guard let registry = app?.pipeline?.speakerRegistry else { return }
+        let outputDir = cachedConfig.resolvedOutputDirectory
+        let names = sourceIds.compactMap { registry.speaker(byId: $0) }.map(displayName)
+        let targetName = registry.speaker(byId: targetId).map(displayName) ?? "this person"
+        changeReversibly { change in
             for sourceId in sourceIds {
                 registry.mergeSpeakers(from: sourceId, into: targetId)
                 SpeakerRegistry.rewriteMetaFiles(replacing: sourceId, with: targetId, in: outputDir)
             }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate()
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-                self.reloadPersons()
-            }
+            change.actionName = "Merge People"
+            change.title = names.count == 1
+                ? "Merged \(names[0]) into \(targetName)."
+                : "Merged \(names.count) people into \(targetName)."
         }
     }
 

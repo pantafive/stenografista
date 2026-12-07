@@ -94,15 +94,25 @@ public enum RecordingMetadataStore {
         lock.lock()
         defer { lock.unlock() }
         guard var meta = load(from: path) else { return false }
-        var speakers = meta.speakers ?? [:]
+        let before = meta.speakers ?? [:]
+        var speakers = before
         transform(&speakers)
         meta.speakers = speakers
         do {
             try save(meta, to: path)
+            SpeakerWrites.current?.append(SpeakerWrite(metaPath: path, before: before, after: speakers))
             return true
         } catch {
             return false
         }
+    }
+
+    public static func recordingSpeakerWrites(_ work: () -> Void) -> [SpeakerWrite] {
+        let writes = SpeakerWrites()
+        Thread.current.threadDictionary[SpeakerWrites.key] = writes
+        defer { Thread.current.threadDictionary.removeObject(forKey: SpeakerWrites.key) }
+        work()
+        return writes.list
     }
 
     public static func appendMicRestart(_ restart: MicRestart, at path: String) {
@@ -216,4 +226,20 @@ public enum RecordingMetadataStore {
         try? save(meta, to: path)
         return true
     }
+}
+
+public struct SpeakerWrite: Sendable {
+    public let metaPath: String
+    public let before: [String: RecordingMetadata.SpeakerMeta]
+    public let after: [String: RecordingMetadata.SpeakerMeta]
+}
+
+// Thread-local so only writes made by the recorded action are captured, not the pipeline's writes on other threads.
+private final class SpeakerWrites {
+    static let key = "RecordingMetadataStore.speakerWrites"
+    static var current: SpeakerWrites? { Thread.current.threadDictionary[key] as? SpeakerWrites }
+
+    private(set) var list: [SpeakerWrite] = []
+
+    func append(_ write: SpeakerWrite) { list.append(write) }
 }

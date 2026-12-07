@@ -872,38 +872,38 @@ public final class MCPServer: @unchecked Sendable {
         guard (args["person_id"] != nil) != (args["name"] != nil) else {
             return ("Supply exactly one of person_id or name", true)
         }
-        let personId: UUID
-        var created = false
-        if let rawId = args["person_id"] as? String {
-            guard let uuid = UUID(uuidString: rawId), let entry = registry.speaker(byId: uuid),
-                  !entry.isHost, entry.label != nil else { return ("Unknown person_id or host person", true) }
-            personId = uuid
-        } else {
-            guard let rawName = args["name"] as? String else { return ("name must be a string", true) }
-            let personName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !personName.isEmpty else { return ("name must not be empty", true) }
-            let matches = registry.allSpeakers().filter { !$0.isHost && $0.label == personName }
-            guard matches.count <= 1 else { return ("Several people have that name; supply person_id", true) }
-            created = matches.isEmpty
-            personId = matches.first?.id ?? registry.addSpeaker(embedding: [], label: personName, isHost: false)
-        }
-        let alreadyAssigned = metadata.speakers?[label]?.registryId == personId
-        guard RecordingMetadataStore.mutateSpeakers(at: metaPath, { speakers in
-            var speaker = speakers[label] ?? RecordingMetadata.SpeakerMeta()
-            speaker.registryId = personId
-            speaker.noAuto = false
-            speakers[label] = speaker
-        }) else {
-            if created { registry.removeSpeaker(id: personId) }
-            return ("Could not save speaker assignment", true)
+        let existingId: UUID?
+        let newName: String
+        switch Self.chosenPerson(args: args, registry: registry) {
+        case .failure(let message): return (message.text, true)
+        case .success(let person): (existingId, newName) = person
         }
         let embedding = metadata.allowsAutomaticNames ? metadata.speakers?[label]?.embedding : nil
-        if !alreadyAssigned, let embedding, !embedding.isEmpty {
-            registry.addFingerprint(id: personId, embedding: embedding)
+        var assignedId: UUID?
+        let change = ReversibleChange.record(registry: registry) { change in
+            let personId = existingId ?? registry.addSpeaker(embedding: [], label: newName, isHost: false)
+            let alreadyAssigned = metadata.speakers?[label]?.registryId == personId
+            guard RecordingMetadataStore.mutateSpeakers(at: metaPath, { speakers in
+                var speaker = speakers[label] ?? RecordingMetadata.SpeakerMeta()
+                speaker.registryId = personId
+                speaker.noAuto = false
+                speakers[label] = speaker
+            }) else {
+                if existingId == nil { registry.removeSpeaker(id: personId) }
+                return
+            }
+            if !alreadyAssigned, let embedding, !embedding.isEmpty {
+                registry.addFingerprint(id: personId, embedding: embedding)
+            }
+            CallVoiceEnrollment.linkAssignedLabels(
+                [label], mergedPath: item.mergedPath, personId: personId, registry: registry, recordingsDirectory: dir
+            )
+            change.actionName = "Assign Speaker"
+            change.title = "Assigned \(label) in \(id) to \(registry.speaker(byId: personId)?.label ?? "")."
+            assignedId = personId
         }
-        CallVoiceEnrollment.linkAssignedLabels(
-            [label], mergedPath: item.mergedPath, personId: personId, registry: registry, recordingsDirectory: dir
-        )
+        if !change.isEmpty { ChangeJournal(directory: dir).append(.done, change, source: "mcp") }
+        guard let personId = assignedId else { return ("Could not save speaker assignment", true) }
         registry.flushPendingSaves()
         DispatchQueue.main.async {
             RecordingContentCache.invalidate(for: item.mergedPath)
@@ -914,6 +914,26 @@ public final class MCPServer: @unchecked Sendable {
             "name": registry.speaker(byId: personId)?.label ?? "",
             "voice_sample_eligible": embedding?.isEmpty == false
         ]), false)
+    }
+
+    private struct ToolError: Error {
+        let text: String
+    }
+
+    private static func chosenPerson(
+        args: [String: Any], registry: SpeakerRegistering
+    ) -> Result<(existingId: UUID?, newName: String), ToolError> {
+        if let rawId = args["person_id"] as? String {
+            guard let uuid = UUID(uuidString: rawId), let entry = registry.speaker(byId: uuid),
+                  !entry.isHost, entry.label != nil else { return .failure(ToolError(text: "Unknown person_id or host person")) }
+            return .success((uuid, ""))
+        }
+        guard let rawName = args["name"] as? String else { return .failure(ToolError(text: "name must be a string")) }
+        let personName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !personName.isEmpty else { return .failure(ToolError(text: "name must not be empty")) }
+        let matches = registry.allSpeakers().filter { !$0.isHost && $0.label == personName }
+        guard matches.count <= 1 else { return .failure(ToolError(text: "Several people have that name; supply person_id")) }
+        return .success((matches.first?.id, personName))
     }
 
     private func status(app: App) -> (String, Bool) {

@@ -88,6 +88,13 @@ public final class MockSpeakerRegistry: SpeakerRegistering, @unchecked Sendable 
         entries.removeAll { $0.id == id }
     }
 
+    public func restoreSpeakers(_ restored: [SpeakerEntry]) {
+        for entry in restored {
+            entries.removeAll { $0.id == entry.id }
+            entries.append(entry)
+        }
+    }
+
     public func mergeSpeakers(from sourceId: UUID, into targetId: UUID) {
         mergeSpeakersCalls.append((sourceId: sourceId, targetId: targetId))
         entries.removeAll { $0.id == sourceId }

@@ -43,7 +43,6 @@ extension RecordingManagerWindow {
         speakerSidebarModel = nil
         speakerSidebarPath = nil
         speakerRowViews.removeAll()
-        speakerLinkUndo = nil
         speakerSidebarStack?.arrangedSubviews.forEach { $0.removeFromSuperview() }
         updateSpeakerBarConstraints(visible: false)
     }
@@ -54,7 +53,6 @@ extension RecordingManagerWindow {
             return
         }
         let mergedPath = item.mergedPath
-        if speakerLinkUndo?.mergedPath != mergedPath { speakerLinkUndo = nil }
         let transcriptPath = item.transcriptPath
         let hostName = app?.config.hostName
         let generation = UUID()
@@ -303,9 +301,6 @@ extension RecordingManagerWindow {
         speakerRowViews.removeAll()
         updateDetailMeta()
         updateInfoPane()
-        if let undo = speakerLinkUndo, undo.mergedPath == path {
-            addSidebarRow(makeUndoRow(undo), to: stack)
-        }
         let known = model.groups.enumerated().filter { $0.element.isHost || $0.element.personID != nil }
         if !known.isEmpty {
             addSidebarRow(Self.sectionLabel("People \u{00B7} \(known.count)"), to: stack)
@@ -841,18 +836,13 @@ extension RecordingManagerWindow {
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        changeReversibly { change in
+            change.keepFiles([srtPath])
             Self.relabelSpeakerAsHost(labels: labels, mergedPath: mergedPath, srtPath: srtPath)
-
-            let summaryPath = PathUtils.summaryPath(for: mergedPath)
-            try? FileManager.default.removeItem(atPath: summaryPath)
-
-            DispatchQueue.main.async { [weak self] in
-                RecordingContentCache.invalidate(for: mergedPath)
-                self?.refreshSpeakerBar()
-                self?.loadContentForSelectedTab()
-                self?.app?.triggerPipelineScan()
-            }
+            try? FileManager.default.removeItem(atPath: PathUtils.summaryPath(for: mergedPath))
+            change.staleSummaries = [mergedPath]
+            change.actionName = "Assign as Host"
+            change.title = "\(speakerName) is now the host."
         }
     }
 
@@ -903,7 +893,8 @@ extension RecordingManagerWindow {
 
         let labels = action.allLabels ?? [action.transcriptLabel]
         let mergedPath = action.mergedPath
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let name = DetailText.voiceLabel(action.transcriptLabel)
+        changeReversibly { change in
             RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: mergedPath)) { speakers in
                 for label in labels {
                     var sm = speakers[label] ?? RecordingMetadata.SpeakerMeta()
@@ -912,13 +903,8 @@ extension RecordingManagerWindow {
                     speakers[label] = sm
                 }
             }
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate(for: mergedPath)
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-            }
+            change.actionName = "Stop Auto-Matching"
+            change.title = "\(name) is no longer matched automatically."
         }
     }
 
@@ -928,7 +914,8 @@ extension RecordingManagerWindow {
 
         let labels = action.allLabels ?? [action.transcriptLabel]
         let mergedPath = action.mergedPath
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        let name = DetailText.voiceLabel(action.transcriptLabel)
+        changeReversibly { change in
             RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: mergedPath)) { speakers in
                 for label in labels {
                     var sm = speakers[label] ?? RecordingMetadata.SpeakerMeta()
@@ -936,13 +923,8 @@ extension RecordingManagerWindow {
                     speakers[label] = sm
                 }
             }
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate(for: mergedPath)
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-            }
+            change.actionName = "Allow Auto-Matching"
+            change.title = "\(name) can be matched automatically again."
         }
     }
 
@@ -962,11 +944,7 @@ extension RecordingManagerWindow {
         alert.alertStyle = .warning
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
-        let outputDir = app?.config.resolvedOutputDirectory ?? ""
-        DispatchQueue.global(qos: .userInitiated).async {
-            registry.mergeSpeakers(from: sourceId, into: targetId)
-            SpeakerRegistry.rewriteMetaFiles(replacing: sourceId, with: targetId, in: outputDir)
-        }
+        mergePersons([sourceId], into: targetId)
     }
 
     @objc func detachSpeaker(_ sender: NSMenuItem) {
@@ -976,54 +954,15 @@ extension RecordingManagerWindow {
         let label = action.transcriptLabel
         let mergedPath = action.mergedPath
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        changeReversibly { change in
             RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: mergedPath)) { speakers in
                 if var sm = speakers[label] {
                     sm.registryId = nil
                     speakers[label] = sm
                 }
             }
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate(for: mergedPath)
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-            }
-        }
-    }
-
-    // MARK: - Assignment
-
-    func performSpeakerAssignment(
-        labels: [String], speakerId: UUID, mergedPath: String, embedding: [Float]?
-    ) {
-        let directory = cachedConfig.resolvedOutputDirectory
-        speakerLinkUndo = nil
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let previous = SpeakerLinkUndo.assign(labels, to: speakerId, mergedPath: mergedPath)
-
-            if let registry = self?.app?.pipeline?.speakerRegistry {
-                if let embedding, !embedding.isEmpty {
-                    registry.addFingerprint(id: speakerId, embedding: embedding)
-                }
-                let result = CallVoiceEnrollment.linkAssignedLabels(
-                    labels, mergedPath: mergedPath, personId: speakerId, registry: registry, recordingsDirectory: directory
-                )
-                let personName = registry.speaker(byId: speakerId)?.label ?? "This person"
-                DispatchQueue.main.async { [weak self] in
-                    self?.speakerLinkUndo = SpeakerLinkUndo(
-                        mergedPath: mergedPath, previous: previous, personId: speakerId, personName: personName, result: result
-                    )
-                }
-            }
-
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate(for: mergedPath)
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-            }
+            change.actionName = "Unlink Voice"
+            change.title = "\(DetailText.voiceLabel(label)) is unlinked."
         }
     }
 

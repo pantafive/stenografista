@@ -95,15 +95,18 @@ final class PersonChooserController: NSViewController {
 
         let title = defaultName.isEmpty ? "New Person\u{2026}" : "New Person \u{201C}\(defaultName)\u{201D}\u{2026}"
         let newPerson = NSButton(title: title, target: self, action: #selector(newPersonClicked))
-        newPerson.isBordered = false
+        newPerson.bezelStyle = .push
         newPerson.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         newPerson.imagePosition = .imageLeading
-        newPerson.contentTintColor = .labelColor
-        newPerson.font = .systemFont(ofSize: 13)
+        newPerson.lineBreakMode = .byTruncatingMiddle
+        newPerson.widthAnchor.constraint(lessThanOrEqualToConstant: 272).isActive = true
 
         linkButton.target = self
         linkButton.action = #selector(linkSelected)
-        return pane(title: heading, body: [search, scroll, Self.separator(), newPerson], actions: [cancelButton(), linkButton])
+        let newPersonRow = NSStackView()
+        newPersonRow.orientation = .horizontal
+        newPersonRow.setViews([newPerson], in: .center)
+        return pane(title: heading, body: [search, scroll, Self.separator(), newPersonRow], actions: [cancelButton(), linkButton])
     }
 
     private func makeCreateStack() -> NSStackView {

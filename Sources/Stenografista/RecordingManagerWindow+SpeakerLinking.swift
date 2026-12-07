@@ -1,43 +1,5 @@
 import AppKit
 
-struct SpeakerLinkUndo {
-    struct Previous {
-        let registryId: UUID?
-        let noAuto: Bool
-    }
-
-    let mergedPath: String
-    let previous: [String: Previous]
-    let personId: UUID
-    let personName: String
-    let result: CallVoiceEnrollment.LinkResult
-
-    static func assign(_ labels: [String], to personId: UUID, mergedPath: String) -> [String: Previous] {
-        var previous: [String: Previous] = [:]
-        RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: mergedPath)) { speakers in
-            for label in labels {
-                var meta = speakers[label] ?? RecordingMetadata.SpeakerMeta()
-                previous[label] = Previous(registryId: meta.registryId, noAuto: meta.noAuto)
-                meta.registryId = personId
-                meta.noAuto = false
-                speakers[label] = meta
-            }
-        }
-        return previous
-    }
-
-    var message: String {
-        if result.otherRecordings > 0 {
-            let recordings = result.otherRecordings == 1 ? "1 other recording" : "\(result.otherRecordings) other recordings"
-            return "\(personName) is now in \(recordings)."
-        }
-        if let name = result.addedNames.first {
-            return "Later calls with \u{201C}\(name)\u{201D} will show \(personName)."
-        }
-        return "Linked to \(personName)."
-    }
-}
-
 final class SpeakerSuggestionButton: NSButton {
     var speakerLabel = ""
     var personId: UUID?
@@ -109,54 +71,6 @@ extension RecordingManagerWindow {
         presentPersonChooser(label: action.transcriptLabel)
     }
 
-    // MARK: - Undo
-
-    func makeUndoRow(_ undo: SpeakerLinkUndo) -> NSView {
-        let text = NSTextField(wrappingLabelWithString: undo.message)
-        text.font = .systemFont(ofSize: 12)
-        text.textColor = .secondaryLabelColor
-        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let button = NSButton(title: "Undo", target: self, action: #selector(undoSpeakerLink))
-        button.controlSize = .small
-        button.bezelStyle = .push
-        let row = NSStackView(views: [text, button])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 8
-        row.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
-        row.wantsLayer = true
-        row.layer?.cornerRadius = 10
-        row.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.12).cgColor
-        row.setAccessibilityRole(.group)
-        return row
-    }
-
-    @objc func undoSpeakerLink() {
-        guard let undo = speakerLinkUndo else { return }
-        speakerLinkUndo = nil
-        let directory = cachedConfig.resolvedOutputDirectory
-        let registry = app?.pipeline?.speakerRegistry
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            if let registry {
-                for name in undo.result.addedNames {
-                    CallVoiceEnrollment.forget(callName: name, of: undo.personId, registry: registry, recordingsDirectory: directory)
-                }
-            }
-            RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: undo.mergedPath)) { speakers in
-                for (label, before) in undo.previous where speakers[label]?.registryId == undo.personId {
-                    speakers[label]?.registryId = before.registryId
-                    speakers[label]?.noAuto = before.noAuto
-                }
-            }
-            DispatchQueue.main.async { [weak self] in
-                RecordingContentCache.invalidate(for: undo.mergedPath)
-                self?.loadContentForSelectedTab()
-                self?.refreshSpeakerBar()
-                self?.reloadPersons()
-            }
-        }
-    }
-
     // MARK: - Browser extension
 
     func makeExtensionHintRow(browserBundleID: String) -> NSView {
@@ -223,17 +137,13 @@ extension RecordingManagerWindow {
                 alert.addButton(withTitle: "Choose Someone Else\u{2026}")
                 alert.addButton(withTitle: "Cancel")
                 guard alert.runModal() == .alertFirstButtonReturn else { return }
-                self.speakerLinkUndo = nil
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self.changeReversibly(then: { [weak self] in
+                    self?.refreshSpeakerBar(then: { [weak self] in self?.presentPersonChooser(label: label) })
+                }, { change in
                     CallVoiceEnrollment.forget(callName: callName, of: personId, registry: registry, recordingsDirectory: directory)
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        RecordingContentCache.invalidate(for: action.mergedPath)
-                        self.loadContentForSelectedTab()
-                        self.reloadPersons()
-                        self.refreshSpeakerBar(then: { [weak self] in self?.presentPersonChooser(label: label) })
-                    }
-                }
+                    change.actionName = "Unlink Call Name"
+                    change.title = "\u{201C}\(callName)\u{201D} is no longer \(personName)."
+                })
             }
         }
     }
@@ -251,12 +161,52 @@ extension RecordingManagerWindow {
     }
 
     func addPerson(named name: String, labels: [String], mergedPath: String, embedding: [Float]?) {
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let registry = self?.app?.pipeline?.speakerRegistry else { return }
+        guard let registry = app?.pipeline?.speakerRegistry else { return }
+        let directory = cachedConfig.resolvedOutputDirectory
+        changeReversibly { change in
             let id = registry.addSpeaker(embedding: embedding ?? [], label: name, isHost: false)
-            DispatchQueue.main.async { [weak self] in
-                self?.performSpeakerAssignment(labels: labels, speakerId: id, mergedPath: mergedPath, embedding: nil)
+            let result = Self.link(labels, to: id, mergedPath: mergedPath, embedding: nil, registry: registry, directory: directory)
+            change.actionName = "New Person"
+            change.title = ["Created \(name).", Self.linkDetail(personName: name, result)].compactMap { $0 }.joined(separator: " ")
+        }
+    }
+
+    func performSpeakerAssignment(labels: [String], speakerId: UUID, mergedPath: String, embedding: [Float]?) {
+        guard let registry = app?.pipeline?.speakerRegistry else { return }
+        let directory = cachedConfig.resolvedOutputDirectory
+        changeReversibly { change in
+            let result = Self.link(labels, to: speakerId, mergedPath: mergedPath, embedding: embedding, registry: registry,
+                                   directory: directory)
+            let name = registry.speaker(byId: speakerId)?.label ?? "this person"
+            change.actionName = "Link Voice"
+            change.title = ["Linked to \(name).", Self.linkDetail(personName: name, result)].compactMap { $0 }.joined(separator: " ")
+        }
+    }
+
+    private static func link(
+        _ labels: [String], to personId: UUID, mergedPath: String, embedding: [Float]?, registry: SpeakerRegistering, directory: String
+    ) -> CallVoiceEnrollment.LinkResult {
+        RecordingMetadataStore.mutateSpeakers(at: PathUtils.metaPath(for: mergedPath)) { speakers in
+            for label in labels {
+                var meta = speakers[label] ?? RecordingMetadata.SpeakerMeta()
+                meta.registryId = personId
+                meta.noAuto = false
+                speakers[label] = meta
             }
         }
+        if let embedding, !embedding.isEmpty {
+            registry.addFingerprint(id: personId, embedding: embedding)
+        }
+        return CallVoiceEnrollment.linkAssignedLabels(
+            labels, mergedPath: mergedPath, personId: personId, registry: registry, recordingsDirectory: directory
+        )
+    }
+
+    private static func linkDetail(personName: String, _ result: CallVoiceEnrollment.LinkResult) -> String? {
+        if result.otherRecordings > 0 {
+            let recordings = result.otherRecordings == 1 ? "1 other recording" : "\(result.otherRecordings) other recordings"
+            return "\(personName) is now in \(recordings) too."
+        }
+        return result.addedNames.first.map { "Later calls with \u{201C}\($0)\u{201D} will show \(personName)." }
     }
 }
