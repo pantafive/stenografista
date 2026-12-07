@@ -93,3 +93,128 @@ private func makeHome() throws -> String {
     let entry = (json?["mcpServers"] as? [String: Any])?["stenografista"] as? [String: Any]
     #expect((entry?["headers"] as? [String: String])?["Authorization"]?.hasPrefix("Bearer ") == true)
 }
+
+private func codexConfig(home: String) throws -> String {
+    try String(contentsOfFile: home + "/.codex/config.toml", encoding: .utf8)
+}
+
+private func writeCodexConfig(_ text: String, home: String) throws {
+    try FileManager.default.createDirectory(atPath: home + "/.codex", withIntermediateDirectories: true)
+    try text.write(toFile: home + "/.codex/config.toml", atomically: true, encoding: .utf8)
+}
+
+private func occurrences(_ needle: String, in text: String) -> Int {
+    text.components(separatedBy: needle).count - 1
+}
+
+private let otherServer = "[mcp_servers.other]\nurl = \"http://example/mcp\"\nhttp_headers = { \"X-Key\" = \"other\" }\n"
+
+@Test func codexRegistrationReplacesSplitHeadersTable() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    try writeCodexConfig("""
+        model = "example"
+
+        [mcp_servers.stenografista.http_headers]
+        Authorization = "Bearer fake-old-token"
+
+        \(otherServer)
+        [mcp_servers.stenografista]
+        url = "http://127.0.0.1:1/mcp"
+        matrix = [
+          [1, 2],
+          [3, 4]
+        ]
+        """, home: home)
+    let registrar = AgentRegistrar(home: home)
+
+    try registrar.setRegistered(true, .codex)
+    let toml = try codexConfig(home: home)
+    #expect(registrar.isRegistered(.codex))
+    #expect(!toml.contains("matrix"))
+    #expect(!toml.contains("[1, 2]"))
+    #expect(!toml.contains("[3, 4]"))
+    #expect(!toml.contains("fake-old-token"))
+    #expect(!toml.contains("stenografista.http_headers"))
+    #expect(occurrences("[mcp_servers.stenografista]", in: toml) == 1)
+    #expect(occurrences("http_headers", in: toml) == 2)
+    #expect(toml.contains(otherServer))
+    #expect(toml.contains("model = \"example\""))
+}
+
+@Test func codexRegistrationKeepsToolApprovals() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let approvals = "[mcp_servers.stenografista.tools.get_status]\napproval_mode = \"approve\"\n"
+    try writeCodexConfig("""
+        [mcp_servers.stenografista]
+        url = "http://127.0.0.1:1/mcp"
+
+        [mcp_servers.stenografista.http_headers]
+        Authorization = "Bearer fake-old-token"
+
+        \(approvals)
+        [mcp_servers."stenografista".tools.list_recordings]
+        approval_mode = "approve"
+        """, home: home)
+    let registrar = AgentRegistrar(home: home)
+
+    try registrar.setRegistered(true, .codex)
+    let toml = try codexConfig(home: home)
+    #expect(toml.contains(approvals))
+    #expect(toml.contains("[mcp_servers.\"stenografista\".tools.list_recordings]"))
+    #expect(!toml.contains("fake-old-token"))
+    #expect(occurrences("[mcp_servers.stenografista]", in: toml) == 1)
+    #expect(occurrences("http_headers", in: toml) == 1)
+}
+
+@Test func codexUnregisterRemovesEveryStenografistaTable() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    try writeCodexConfig("""
+        [mcp_servers.stenografista.http_headers]
+        Authorization = "Bearer fake-old-token"
+
+        \(otherServer)
+        [ mcp_servers . stenografista ] # registered by the app
+        url = "http://127.0.0.1:1/mcp"
+
+        [mcp_servers.stenografista.tools.get_status]
+        approval_mode = "approve"
+
+        [projects."/tmp/example"]
+        trust_level = "trusted"
+        """, home: home)
+    let registrar = AgentRegistrar(home: home)
+
+    try registrar.setRegistered(false, .codex)
+    let toml = try codexConfig(home: home)
+    #expect(!registrar.isRegistered(.codex))
+    #expect(!toml.contains("stenografista"))
+    #expect(toml.contains(otherServer))
+    #expect(toml.contains("[projects.\"/tmp/example\"]\ntrust_level = \"trusted\""))
+}
+
+@Test func codexRegisterTwiceIsIdempotent() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    try writeCodexConfig("""
+        developer_instructions = \"\"\"
+        [mcp_servers.stenografista]
+        \"\"\"
+
+        \(otherServer)
+        [mcp_servers.stenografista.tools.get_status]
+        approval_mode = "approve"
+        """, home: home)
+    let registrar = AgentRegistrar(home: home)
+
+    try registrar.setRegistered(true, .codex)
+    let first = try codexConfig(home: home)
+    try registrar.setRegistered(true, .codex)
+    let second = try codexConfig(home: home)
+    #expect(first == second)
+    #expect(occurrences("[mcp_servers.stenografista]", in: second) == 2)
+    #expect(second.contains("developer_instructions = \"\"\"\n[mcp_servers.stenografista]\n\"\"\""))
+    #expect(second.contains("[mcp_servers.stenografista.tools.get_status]"))
+}
