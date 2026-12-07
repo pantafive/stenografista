@@ -90,19 +90,8 @@ public enum AudioCleanup {
     @discardableResult
     public static func deleteAudio(mergedPath: String) -> [String] {
         let fm = FileManager.default
-        let mergedURL = URL(fileURLWithPath: mergedPath)
-        let dirURL = mergedURL.deletingLastPathComponent()
-        let prefix = PathUtils.timestampPrefix(fromMergedFilename: mergedURL.lastPathComponent)
-
-        let candidates = [
-            mergedPath,
-            dirURL.appendingPathComponent("\(prefix)_mic.wav").path,
-            dirURL.appendingPathComponent("\(prefix)_system.wav").path,
-            PathUtils.derivedPath(from: mergedPath, suffix: "reconstruction_debug", ext: "json")
-        ]
-
         var deleted: [String] = []
-        for path in candidates {
+        for path in audioPaths(mergedPath: mergedPath) {
             guard fm.fileExists(atPath: path) else { continue }
             do {
                 try fm.removeItem(atPath: path)
@@ -112,6 +101,18 @@ public enum AudioCleanup {
             }
         }
         return deleted
+    }
+
+    public static func audioPaths(mergedPath: String) -> [String] {
+        let mergedURL = URL(fileURLWithPath: mergedPath)
+        let dirURL = mergedURL.deletingLastPathComponent()
+        let prefix = PathUtils.timestampPrefix(fromMergedFilename: mergedURL.lastPathComponent)
+        return [
+            mergedPath,
+            dirURL.appendingPathComponent("\(prefix)_mic.wav").path,
+            dirURL.appendingPathComponent("\(prefix)_system.wav").path,
+            PathUtils.derivedPath(from: mergedPath, suffix: "reconstruction_debug", ext: "json")
+        ]
     }
 
     // MARK: - Immediate cleanup

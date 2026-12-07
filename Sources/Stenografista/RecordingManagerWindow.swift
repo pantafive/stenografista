@@ -108,6 +108,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var speakerLoadGeneration = UUID()
     var pendingSpeakerJump: String?
     var contentAnchors: [String: NSRange] = [:]
+    var shownContentKey: String?
     var inspectorItem: NSSplitViewItem?
     var inspectorTabs: NSSegmentedControl?
     var infoPaneView: NSView?
@@ -116,7 +117,9 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var listAboveDock: NSLayoutConstraint?
     var listAboveBottom: NSLayoutConstraint?
     var speakerRowViews: [String: NSView] = [:]
-    var speakerLinkUndo: SpeakerLinkUndo?
+    let undoBanner = UndoBanner()
+    let changeUndoManager = UndoManager()
+    let changeQueue = DispatchQueue(label: "com.pantafive.stenografista.changes", qos: .userInitiated)
     var speakerOtherLabels: [String] = []
     var silentSpeakersExpanded = false
     var personChooserPopover: NSPopover?
@@ -731,8 +734,14 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         persContainer.isHidden = true
         container.addSubview(persContainer)
         personsContainer = persContainer
+        container.addSubview(undoBanner)
 
         NSLayoutConstraint.activate([
+            undoBanner.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            undoBanner.widthAnchor.constraint(lessThanOrEqualToConstant: 460),
+            undoBanner.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: Spacing.large),
+            undoBanner.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -(52 + Spacing.medium)),
+
             detailContainer.topAnchor.constraint(equalTo: container.topAnchor),
             detailContainer.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             detailContainer.trailingAnchor.constraint(equalTo: container.trailingAnchor),
@@ -1348,11 +1357,13 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         let cacheKey = RecordingContentCache.key(for: item.mergedPath, tab: tab)
 
         if let cached = RecordingContentCache.get(forKey: cacheKey) {
-            setContent(cached)
+            setContent(cached, key: cacheKey)
             return
         }
 
-        setContent(RecordingTabRenderer.emptyState("Loading\u{2026}"))
+        if shownContentKey != cacheKey {
+            setContent(RecordingTabRenderer.emptyState("Loading\u{2026}"))
+        }
 
         let summaryPath = item.summaryPath
         let transcriptPath = item.transcriptPath
@@ -1399,17 +1410,28 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                 guard let self,
                       self.selectedItem?.mergedPath == mergedPath
                 else { return }
-                self.setContent(content)
+                self.setContent(content, key: cacheKey)
             }
         }
     }
 
-    func setContent(_ content: DetailContent) {
+    func setContent(_ content: DetailContent, key: String? = nil) {
+        let isRefresh = key != nil && key == shownContentKey
+        let clip = contentScrollView.contentView
+        let origin = clip.bounds.origin
+        shownContentKey = key
         contentAnchors = content.anchors
         contentTextView.maxTextWidth = content.maxWidth
         contentTextView.textStorage?.setAttributedString(content.text)
-        contentTextView.scroll(.zero)
-        transcriptFollower?.setBlocks(content.blocks)
+        if isRefresh, let layout = contentTextView.layoutManager, let container = contentTextView.textContainer {
+            layout.ensureLayout(for: container)
+            clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+            contentScrollView.reflectScrolledClipView(clip)
+            transcriptFollower?.refreshBlocks(content.blocks)
+        } else {
+            contentTextView.scroll(.zero)
+            transcriptFollower?.setBlocks(content.blocks)
+        }
         if let label = pendingSpeakerJump, content.anchors[label] != nil {
             pendingSpeakerJump = nil
             DispatchQueue.main.async { [weak self] in self?.scrollTranscript(to: label) }
@@ -1507,11 +1529,10 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         audioPlayerView.stop()
         audioPlayerView.isHidden = true
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            AudioCleanup.deleteAudio(mergedPath: mergedPath)
-            DispatchQueue.main.async { [weak self] in
-                self?.refreshList()
-            }
+        changeReversibly { change in
+            change.moveToTrash(AudioCleanup.audioPaths(mergedPath: mergedPath))
+            change.actionName = "Delete Audio"
+            change.title = "Moved the audio to the Trash."
         }
     }
 
@@ -1568,19 +1589,17 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             filesToTrash.append(mergedPath)
         }
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            for path in filesToTrash {
-                try? fm.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
-            }
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                RecordingContentCache.invalidate(for: mergedPath)
-                self.allItems.removeAll { $0.mergedPath == mergedPath }
-                self.selectionByTab = self.selectionByTab.filter { $0.value != mergedPath }
-                self.refreshList()
-                self.applyFilter()
-            }
-        }
+        let title = item.title ?? item.importedFilename ?? "the recording"
+        changeReversibly(then: { [weak self] in
+            guard let self else { return }
+            self.allItems.removeAll { $0.mergedPath == mergedPath }
+            self.selectionByTab = self.selectionByTab.filter { $0.value != mergedPath }
+            self.applyFilter()
+        }, { change in
+            change.moveToTrash(filesToTrash)
+            change.actionName = "Delete Recording"
+            change.title = "Moved \u{201C}\(title)\u{201D} to the Trash."
+        })
     }
 
     @objc private func openOutputFolder() {

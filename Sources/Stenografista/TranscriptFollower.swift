@@ -46,6 +46,18 @@ final class TranscriptFollower {
         refresh()
     }
 
+    func refreshBlocks(_ blocks: [TranscriptBlock]) {
+        self.blocks = blocks
+        guard isActive, let index = current.flatMap({ $0 < blocks.count ? $0 : nil })
+            ?? DetailText.blockIndex(at: player.currentTime, in: blocks) else {
+            current = nil
+            clearDimming()
+            return
+        }
+        current = index
+        dim(except: index)
+    }
+
     func refresh() {
         guard isActive else {
             current = nil

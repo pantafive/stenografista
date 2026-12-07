@@ -13,6 +13,7 @@ public protocol SpeakerRegistering: AnyObject, Sendable {
     func setLabel(id: UUID, label: String?)
     func setColor(id: UUID, color: String?)
     func removeSpeaker(id: UUID)
+    func restoreSpeakers(_ restored: [SpeakerEntry])
     func allSpeakers() -> [SpeakerEntry]
     func speaker(byId id: UUID) -> SpeakerEntry?
     func mergeSpeakers(from sourceId: UUID, into targetId: UUID)
@@ -348,6 +349,15 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
 
     public func removeSpeaker(id: UUID) {
         lock.withLock { _ = entries.removeValue(forKey: id) }
+        save()
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+    }
+
+    public func restoreSpeakers(_ restored: [SpeakerEntry]) {
+        guard !restored.isEmpty else { return }
+        lock.withLock {
+            for entry in restored { entries[entry.id] = entry }
+        }
         save()
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
