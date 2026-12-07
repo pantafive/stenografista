@@ -273,14 +273,8 @@ extension RecordingManagerWindow {
 
     // MARK: - Sidebar
 
-    @objc func toggleSpeakerSidebar() {
-        speakerSidebarOpen.toggle()
-        updateSpeakerBarConstraints(visible: true)
-    }
-
     func showSpeakerInSidebar(label: String) {
         let label = SRTParser.normalizeSpeakerLabel(label)
-        speakerSidebarOpen = true
         selectInspectorPane(0)
         updateSpeakerBarConstraints(visible: true)
         speakerSidebarView?.layoutSubtreeIfNeeded()
@@ -481,6 +475,7 @@ extension RecordingManagerWindow {
         row.setAccessibilityLabel(name)
         let initial = rowPill.callName.map { String($0.prefix(1)).uppercased() } ?? number
         let avatar = AvatarView(text: initial, color: DetailText.speakerColor(hex: nil, index: Int(number).map { $0 - 1 } ?? 0))
+        avatar.dashed = true
         let title = NSTextField(labelWithString: name)
         title.font = .systemFont(ofSize: 13)
         title.lineBreakMode = .byTruncatingTail
@@ -507,14 +502,14 @@ extension RecordingManagerWindow {
         time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         time.textColor = .secondaryLabelColor
         time.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let more = CircleButton(side: 22, style: .neutral, symbolPointSize: 11, weight: .semibold)
-        more.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: nil)
-        more.target = self
-        more.action = #selector(showOwnMenu(_:))
-        more.menu = menu
-        more.toolTip = "Who Is This?"
-        more.setAccessibilityLabel("Actions for \(name)")
-        let content = NSStackView(views: [avatar, column, NSView(), time, more])
+        let add = SpeakerAddButton(side: 22, style: .neutral, symbolPointSize: 11, weight: .semibold)
+        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
+        add.target = self
+        add.action = #selector(addToPeople(_:))
+        add.speakerLabel = label
+        add.toolTip = "Add to People"
+        add.setAccessibilityLabel("Add \(name) to People")
+        let content = NSStackView(views: [avatar, column, NSView(), time, add])
         content.orientation = .horizontal
         content.spacing = 8
         content.alignment = .centerY
@@ -527,7 +522,7 @@ extension RecordingManagerWindow {
             content.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -2),
             content.centerYAnchor.constraint(equalTo: row.centerYAnchor)
         ])
-        row.hoverAccessory = more
+        row.hoverAccessory = add
         row.toolTip = pill.labelsMayMixVoices
             ? "Automatic names are unavailable because speaker labels may contain more than one person's voice. "
             + "You can still name labels manually. These labels are not used to learn voice profiles."
@@ -536,8 +531,9 @@ extension RecordingManagerWindow {
         return row
     }
 
-    @objc private func showOwnMenu(_ sender: NSButton) {
-        sender.menu?.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    @objc private func addToPeople(_ sender: SpeakerAddButton) {
+        guard let label = sender.speakerLabel else { return }
+        presentPersonChooser(label: label)
     }
 
     private func addSidebarRow(_ view: NSView, to stack: NSStackView) {
@@ -580,10 +576,6 @@ extension RecordingManagerWindow {
 
         if naming {
             addChoosePersonItem(menu, label: label, mergedPath: mergedPath, title: "Who Is This?\u{2026}")
-            addNewPersonItem(
-                menu, pill: pill, mergedPath: mergedPath,
-                title: pill.callName.map { "New Person \u{201C}\($0)\u{201D}\u{2026}" } ?? "New Person\u{2026}"
-            )
             if pill.callName == nil {
                 menu.addItem(.separator())
                 addAssignAsHostItem(menu, pill: pill, mergedPath: mergedPath)
@@ -830,20 +822,6 @@ extension RecordingManagerWindow {
         menu.addItem(hostItem)
     }
 
-    private func addNewPersonItem(_ menu: NSMenu, pill: PillModel, mergedPath: String, title: String = "New person\u{2026}") {
-        let newItem = NSMenuItem(title: title, action: #selector(newPerson(_:)), keyEquivalent: "")
-        newItem.target = self
-        newItem.representedObject = SpeakerAction(
-            transcriptLabel: pill.transcriptLabels.first ?? "",
-            mergedPath: mergedPath,
-            type: .newPerson,
-            allLabels: pill.transcriptLabels,
-            embedding: pill.labelsMayMixVoices ? nil : pill.embedding,
-            suggestedName: pill.callName
-        )
-        menu.addItem(newItem)
-    }
-
     // MARK: - Menu Actions
 
     @objc func assignAsHost(_ sender: NSMenuItem) {
@@ -968,12 +946,6 @@ extension RecordingManagerWindow {
         }
     }
 
-    @objc func newPerson(_ sender: NSMenuItem) {
-        guard let action = sender.representedObject as? SpeakerAction else { return }
-        createPerson(labels: action.allLabels ?? [action.transcriptLabel], mergedPath: action.mergedPath,
-                     embedding: action.embedding, suggestedName: action.suggestedName)
-    }
-
     @objc func mergeFromPill(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? SpeakerAction,
               case .mergeSpeakers(let sourceId, let targetId) = action.type else { return }
@@ -1059,7 +1031,7 @@ extension RecordingManagerWindow {
 
     func updateSpeakerBarConstraints(visible _: Bool) {
         guard let inspector = inspectorItem else { return }
-        let collapsed = !(speakerSidebarOpen && currentTab.showsMediaDetail)
+        let collapsed = !currentTab.showsMediaDetail
         if inspector.isCollapsed != collapsed {
             let listWidth = librarySplit?.splitViewItems.first?.viewController.view.frame.width
             inspector.isCollapsed = collapsed
@@ -1080,12 +1052,10 @@ class SpeakerAction: NSObject {
     let type: ActionType
     let allLabels: [String]?
     let embedding: [Float]?
-    let suggestedName: String?
 
     enum ActionType {
         case assign(speakerId: UUID)
         case assignAsHost
-        case newPerson
         case rejectAuto
         case allowAuto
         case detach
@@ -1100,15 +1070,13 @@ class SpeakerAction: NSObject {
         mergedPath: String,
         type: ActionType,
         allLabels: [String]? = nil,
-        embedding: [Float]? = nil,
-        suggestedName: String? = nil
+        embedding: [Float]? = nil
     ) {
         self.transcriptLabel = transcriptLabel
         self.mergedPath = mergedPath
         self.type = type
         self.allLabels = allLabels
         self.embedding = embedding
-        self.suggestedName = suggestedName
     }
 }
 
@@ -1180,12 +1148,22 @@ private final class SpeakerSidebarButton: NSButton {
     }
 }
 
+final class SpeakerAddButton: CircleButton {
+    var speakerLabel: String?
+}
+
 final class AvatarView: NSView {
     private let label = NSTextField(labelWithString: "")
     private let color: NSColor
     var ring = false {
         didSet { needsDisplay = true }
     }
+
+    var dashed = false {
+        didSet { needsDisplay = true }
+    }
+
+    private let dash = CAShapeLayer()
 
     init(text: String, color: NSColor, size: CGFloat = 22) {
         self.color = color
@@ -1215,9 +1193,22 @@ final class AvatarView: NSView {
     override var wantsUpdateLayer: Bool { true }
 
     override func updateLayer() {
-        layer?.backgroundColor = color.cgColor
         layer?.borderWidth = ring ? 2 : 0
         layer?.borderColor = NSColor.white.cgColor
+        if dashed {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            if dash.superlayer == nil { layer?.addSublayer(dash) }
+            dash.frame = bounds
+            dash.path = CGPath(ellipseIn: bounds.insetBy(dx: 0.75, dy: 0.75), transform: nil)
+            dash.fillColor = nil
+            dash.lineWidth = 1.5
+            dash.lineDashPattern = [2.5, 2]
+            dash.strokeColor = NSColor.tertiaryLabelColor.cgColor
+            label.textColor = .secondaryLabelColor
+            return
+        }
+        dash.removeFromSuperlayer()
+        layer?.backgroundColor = color.cgColor
         let rgb = color.usingColorSpace(.sRGB)
         let luminance = 0.299 * (rgb?.redComponent ?? 0) + 0.587 * (rgb?.greenComponent ?? 0) + 0.114 * (rgb?.blueComponent ?? 0)
         label.textColor = luminance > 0.72 ? NSColor.black.withAlphaComponent(0.7) : .white

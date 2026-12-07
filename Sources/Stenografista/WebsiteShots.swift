@@ -76,7 +76,6 @@ public enum WebsiteShots {
         guard let sheet = library.capturedSheet else { throw ShotError("transcribe sheet missing") }
         try await snapshot(window, to: destination("sheet"), sheet: sheet)
         library.capturedSheet = nil
-        library.toggleSpeakerSidebar()
         window.setContentSize(NSSize(width: 1160, height: 720))
         library.librarySplit?.splitView.setPosition(Metrics.listWidth, ofDividerAt: 0)
 

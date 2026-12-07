@@ -103,7 +103,6 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var speakerSidebarView: NSView?
     var speakerSidebarScrollView: NSScrollView?
     var speakerSidebarStack: NSStackView?
-    var speakerSidebarOpen = false
     var speakerSidebarModel: SpeakerSidebar?
     var speakerSidebarPath: String?
     var speakerLoadGeneration = UUID()
@@ -515,8 +514,6 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     private static let listSeparatorID = NSToolbarItem.Identifier("ListSeparator")
     private static let settingsID = NSToolbarItem.Identifier("Settings")
     private static let detailTabsID = NSToolbarItem.Identifier("DetailTabs")
-    private static let shareID = NSToolbarItem.Identifier("Share")
-    private static let inspectorID = NSToolbarItem.Identifier("Inspector")
 
     // MARK: - Build UI
 
@@ -925,7 +922,19 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         durationLabel.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(durationLabel)
 
+        let share = CircleButton(side: 46, style: .neutral, symbolPointSize: 18, weight: .medium)
+        share.image = NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: nil)
+        share.target = self
+        share.action = #selector(shareClicked(_:))
+        share.toolTip = "Share"
+        share.setAccessibilityLabel("Share")
+        header.addSubview(share)
+        let titleBlock = NSLayoutGuide()
+        header.addLayoutGuide(titleBlock)
+
         NSLayoutConstraint.activate([
+            titleBlock.topAnchor.constraint(equalTo: headerLabel.topAnchor),
+            titleBlock.bottomAnchor.constraint(equalTo: durationLabel.bottomAnchor),
             headerLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 12),
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 34),
             headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleApplyButton.leadingAnchor, constant: -8),
@@ -936,21 +945,32 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             titleApplyButton.trailingAnchor.constraint(equalTo: titleResetButton.leadingAnchor, constant: -4),
 
             titleResetButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            titleResetButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -24),
+            titleResetButton.trailingAnchor.constraint(equalTo: share.leadingAnchor, constant: -8),
 
             titleRegenerateButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
             titleRegenerateButton.trailingAnchor.constraint(equalTo: processSkipButton.leadingAnchor, constant: -6),
 
             processSkipButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            processSkipButton.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -24),
+            processSkipButton.trailingAnchor.constraint(equalTo: share.leadingAnchor, constant: -8),
+
+            share.centerYAnchor.constraint(equalTo: titleBlock.centerYAnchor),
+            share.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -24),
 
             durationLabel.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 4),
             durationLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 36),
-            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: header.trailingAnchor, constant: -24),
+            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: share.leadingAnchor, constant: -12),
             durationLabel.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -22)
         ])
 
         return header
+    }
+
+    @objc private func shareClicked(_ sender: NSButton) {
+        guard let item = selectedItem, let text = shareText(for: item), !text.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        NSSharingServicePicker(items: [text]).show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
     }
 
     private func setProcessButtonTitle(_ text: String) {
@@ -1476,7 +1496,6 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     @objc func showInfo(_: Any?) {
         guard selectedItem != nil else { return }
-        speakerSidebarOpen = true
         selectInspectorPane(1)
         updateSpeakerBarConstraints(visible: true)
     }
@@ -1627,23 +1646,6 @@ extension RecordingManagerWindow: NSToolbarDelegate {
             item.label = "View"
             detailToolbarItems.append(item)
             return item
-        case Self.shareID:
-            let item = NSSharingServicePickerToolbarItem(itemIdentifier: itemIdentifier)
-            item.delegate = self
-            item.toolTip = "Share"
-            detailToolbarItems.append(item)
-            return item
-        case Self.inspectorID:
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = "Inspector"
-            item.toolTip = "Show or hide speakers and info"
-            item.image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: "Inspector")
-
-            item.isBordered = true
-            item.target = self
-            item.action = #selector(toggleSpeakerSidebar)
-            detailToolbarItems.append(item)
-            return item
         default:
             return nil
         }
@@ -1651,7 +1653,7 @@ extension RecordingManagerWindow: NSToolbarDelegate {
 
     public func toolbarDefaultItemIdentifiers(_ _: NSToolbar) -> [NSToolbarItem.Identifier] {
         [Self.navigationID, .flexibleSpace, Self.listSeparatorID,
-         .flexibleSpace, Self.detailTabsID, .flexibleSpace, Self.shareID, Self.inspectorID,
+         .flexibleSpace, Self.detailTabsID, .flexibleSpace,
          .inspectorTrackingSeparator, .flexibleSpace, Self.statusID, Self.settingsID]
     }
 
@@ -1716,12 +1718,5 @@ extension RecordingManagerWindow: NSToolbarDelegate {
             alert.informativeText = failures.joined(separator: "\n")
             await alert.beginSheetModal(for: window)
         }
-    }
-}
-
-extension RecordingManagerWindow: NSSharingServicePickerToolbarItemDelegate {
-    public func items(for _: NSSharingServicePickerToolbarItem) -> [Any] {
-        guard let item = selectedItem, let text = shareText(for: item), !text.isEmpty else { return [] }
-        return [text]
     }
 }

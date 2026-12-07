@@ -9,23 +9,27 @@ final class PersonChooserController: NSViewController {
     }
 
     var onLink: ((UUID) -> Void)?
-    var onNewPerson: (() -> Void)?
+    var onNewPerson: ((String) -> Void)?
     var onNext: (() -> Void)?
     var onClose: (() -> Void)?
 
     private let heading: String
     private let footnote: String?
-    private let newPersonTitle: String
+    private let defaultName: String
     private let candidates: [Candidate]
     private var shown: [Candidate] = []
     private let search = NSSearchField()
     private let table = NSTableView()
     private let linkButton = NSButton(title: "Link", target: nil, action: nil)
+    private let nameField = NSTextField()
+    private let addButton = NSButton(title: "Add", target: nil, action: nil)
+    private var chooseStack = NSStackView()
+    private var createStack = NSStackView()
 
-    init(heading: String, footnote: String?, newPersonTitle: String, candidates: [Candidate], suggested: UUID?) {
+    init(heading: String, footnote: String?, defaultName: String?, candidates: [Candidate], suggested: UUID?) {
         self.heading = heading
         self.footnote = footnote
-        self.newPersonTitle = newPersonTitle
+        self.defaultName = defaultName ?? ""
         if let suggested, let first = candidates.first(where: { $0.id == suggested }) {
             self.candidates = [first] + candidates.filter { $0.id != suggested }
         } else {
@@ -40,9 +44,28 @@ final class PersonChooserController: NSViewController {
     }
 
     override func loadView() {
-        let title = NSTextField(labelWithString: heading)
-        title.font = .systemFont(ofSize: 14, weight: .bold)
-        title.lineBreakMode = .byTruncatingTail
+        chooseStack = makeChooseStack()
+        createStack = makeCreateStack()
+        let root = NSStackView(views: [chooseStack, createStack])
+        root.orientation = .vertical
+        root.alignment = .leading
+        root.translatesAutoresizingMaskIntoConstraints = false
+        root.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        for pane in [chooseStack, createStack] {
+            pane.translatesAutoresizingMaskIntoConstraints = false
+            pane.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
+        }
+        view = root
+        filter()
+        showCreate(candidates.isEmpty)
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.makeFirstResponder(createStack.isHidden ? search : nameField)
+    }
+
+    private func makeChooseStack() -> NSStackView {
         search.placeholderString = "Search people"
         search.delegate = self
         search.sendsSearchStringImmediately = true
@@ -70,49 +93,63 @@ final class PersonChooserController: NSViewController {
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.heightAnchor.constraint(equalToConstant: 32 * 6).isActive = true
 
-        let newPerson = NSButton(title: newPersonTitle, target: self, action: #selector(newPersonClicked))
+        let title = defaultName.isEmpty ? "New Person\u{2026}" : "New Person \u{201C}\(defaultName)\u{201D}\u{2026}"
+        let newPerson = NSButton(title: title, target: self, action: #selector(newPersonClicked))
         newPerson.isBordered = false
         newPerson.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         newPerson.imagePosition = .imageLeading
         newPerson.contentTintColor = .labelColor
         newPerson.font = .systemFont(ofSize: 13)
 
-        var views: [NSView] = [title, search, scroll, Self.separator(), newPerson]
+        linkButton.target = self
+        linkButton.action = #selector(linkSelected)
+        return pane(title: heading, body: [search, scroll, Self.separator(), newPerson], actions: [cancelButton(), linkButton])
+    }
+
+    private func makeCreateStack() -> NSStackView {
+        nameField.placeholderString = "Name"
+        nameField.stringValue = defaultName
+        nameField.delegate = self
+        nameField.setAccessibilityLabel("Name")
+        addButton.target = self
+        addButton.action = #selector(addClicked)
+        let back = NSButton(title: "Back", target: self, action: #selector(backClicked))
+        let leading: NSButton = candidates.isEmpty ? cancelButton() : back
+        return pane(title: "New Person", body: [nameField], actions: [leading, addButton])
+    }
+
+    private func pane(title: String, body: [NSView], actions: [NSButton]) -> NSStackView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 14, weight: .bold)
+        label.lineBreakMode = .byTruncatingTail
+        var views: [NSView] = [label] + body
         if let footnote {
             let note = NSTextField(wrappingLabelWithString: footnote)
             note.font = .systemFont(ofSize: 11)
             note.textColor = .secondaryLabelColor
             views.append(note)
         }
-        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelClicked))
-        cancel.keyEquivalent = "\u{1b}"
-        linkButton.target = self
-        linkButton.action = #selector(linkSelected)
-        linkButton.keyEquivalent = "\r"
-        let buttons = NSStackView(views: [NSView(), cancel, linkButton])
+        let buttons = NSStackView(views: [NSView()] + actions)
         buttons.orientation = .horizontal
         buttons.spacing = 8
         views.append(buttons)
-
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
-        for view in views where view !== title && view !== newPerson {
+        for view in views where view !== label && !(view is NSButton) {
             view.translatesAutoresizingMaskIntoConstraints = false
             view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
         }
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.widthAnchor.constraint(equalToConstant: 300).isActive = true
-        title.widthAnchor.constraint(lessThanOrEqualToConstant: 272).isActive = true
-        view = stack
-        filter()
+        label.widthAnchor.constraint(lessThanOrEqualToConstant: 272).isActive = true
+        return stack
     }
 
-    override func viewDidAppear() {
-        super.viewDidAppear()
-        view.window?.makeFirstResponder(search)
+    private func cancelButton() -> NSButton {
+        let cancel = NSButton(title: "Cancel", target: self, action: #selector(cancelClicked))
+        cancel.keyEquivalent = "\u{1b}"
+        return cancel
     }
 
     private static func separator() -> NSView {
@@ -120,6 +157,22 @@ final class PersonChooserController: NSViewController {
         line.boxType = .separator
         return line
     }
+
+    private func showCreate(_ create: Bool) {
+        chooseStack.isHidden = create
+        createStack.isHidden = !create
+        linkButton.keyEquivalent = create ? "" : "\r"
+        addButton.keyEquivalent = create ? "\r" : ""
+        updateAddButton()
+        view.layoutSubtreeIfNeeded()
+        preferredContentSize = view.fittingSize
+        view.window?.makeFirstResponder(create ? nameField : search)
+        if create { nameField.currentEditor()?.selectAll(nil) }
+    }
+
+    private var typedName: String { nameField.stringValue.trimmingCharacters(in: .whitespaces) }
+
+    private func updateAddButton() { addButton.isEnabled = !typedName.isEmpty }
 
     private func filter() {
         let query = search.stringValue.trimmingCharacters(in: .whitespaces).lowercased()
@@ -137,7 +190,14 @@ final class PersonChooserController: NSViewController {
         onLink?(shown[row].id)
     }
 
-    @objc private func newPersonClicked() { onNewPerson?() }
+    @objc private func newPersonClicked() { showCreate(true) }
+
+    @objc private func backClicked() { showCreate(false) }
+
+    @objc private func addClicked() {
+        guard !typedName.isEmpty else { return }
+        onNewPerson?(typedName)
+    }
 
     @objc private func cancelClicked() { onClose?() }
 
@@ -150,7 +210,19 @@ final class PersonChooserController: NSViewController {
 }
 
 extension PersonChooserController: NSSearchFieldDelegate {
-    func control(_: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+    func controlTextDidChange(_ notification: Notification) {
+        if notification.object as? NSTextField === nameField { updateAddButton() }
+    }
+
+    func control(_ control: NSControl, textView _: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if control === nameField {
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)): addClicked()
+            case #selector(NSResponder.cancelOperation(_:)): onClose?()
+            default: return false
+            }
+            return true
+        }
         switch selector {
         case #selector(NSResponder.moveDown(_:)): moveSelection(by: 1)
         case #selector(NSResponder.moveUp(_:)): moveSelection(by: -1)
