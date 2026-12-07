@@ -72,7 +72,7 @@ extension RecordingManagerWindow {
             }
         let controller = PersonChooserController(
             heading: "Who is \u{201C}\(shownName)\u{201D}?", footnote: footnote,
-            newPersonTitle: pill.callName.map { "New Person \u{201C}\($0)\u{201D}\u{2026}" } ?? "New Person\u{2026}",
+            defaultName: pill.callName,
             candidates: candidates, suggested: preselect ?? pill.suggestedPerson?.id
         )
         let embedding = pill.labelsMayMixVoices ? nil : pill.embedding
@@ -80,9 +80,9 @@ extension RecordingManagerWindow {
             self?.personChooserPopover?.close()
             self?.performSpeakerAssignment(labels: [label], speakerId: personId, mergedPath: path, embedding: embedding)
         }
-        controller.onNewPerson = { [weak self] in
+        controller.onNewPerson = { [weak self] name in
             self?.personChooserPopover?.close()
-            self?.createPerson(labels: [label], mergedPath: path, embedding: embedding, suggestedName: pill.callName)
+            self?.addPerson(named: name, labels: [label], mergedPath: path, embedding: embedding)
         }
         controller.onNext = { [weak self] in
             guard let self else { return }
@@ -250,22 +250,7 @@ extension RecordingManagerWindow {
         showSelectedPerson()
     }
 
-    func createPerson(labels: [String], mergedPath: String, embedding: [Float]?, suggestedName: String?) {
-        let alert = NSAlert.branded()
-        alert.messageText = "New Person"
-        alert.informativeText = "Enter the person's name:"
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        let textField = NSTextField(frame: NSRect(x: 0, y: 0, width: 250, height: 24))
-        textField.placeholderString = "Name"
-        textField.stringValue = suggestedName ?? ""
-        alert.accessoryView = textField
-        alert.window.initialFirstResponder = textField
-
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = textField.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty else { return }
-
+    func addPerson(named name: String, labels: [String], mergedPath: String, embedding: [Float]?) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let registry = self?.app?.pipeline?.speakerRegistry else { return }
             let id = registry.addSpeaker(embedding: embedding ?? [], label: name, isHost: false)

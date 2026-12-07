@@ -1,6 +1,6 @@
 import AppKit
 
-final class CircleButton: NSButton {
+class CircleButton: NSButton {
     enum Style {
         case accent
         case neutral
