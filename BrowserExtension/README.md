@@ -24,7 +24,7 @@ spoke without a name and `!` when the app is not reachable.
 
 `src/` holds the code both browsers run. `manifests/base.json` is the shared manifest; `firefox.json` and `chrome.json`
 add what only that browser reads: the background script form, the Firefox add-on ID and data consent, the Chrome
-development key. `build.mjs` merges them into one package per browser.
+Web Store item's public key. `build.mjs` merges them into one package per browser.
 
 ## Develop
 
@@ -35,8 +35,8 @@ node BrowserExtension/build.mjs
 This writes `dist/firefox` and `dist/chrome`, ready to load, and the store packages next to them.
 
 Firefox: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `BrowserExtension/dist/firefox/manifest.json`.
-Chrome: `chrome://extensions` → Developer mode → Load unpacked → `BrowserExtension/dist/chrome`. Its key gives the ID
-the app allows (`chromeExtensionIDs` in `BrowserBridgeKit`). Rebuild after each change and reload the extension. Keep
+Chrome: `chrome://extensions` → Developer mode → Load unpacked → `BrowserExtension/dist/chrome`. The key gives it
+the store item's ID, so the app accepts it like the store version. Rebuild after each change and reload the extension. Keep
 Stenografista running.
 
 ```bash
@@ -61,7 +61,8 @@ through encoded streams (`?encoded`).
    tests above.
 3. Upload `dist/stenografista-<version>-firefox.zip` to Firefox Add-ons and `dist/stenografista-<version>-chrome.zip`
    to the Chrome Web Store. Firefox asks for source code: answer «No», the package is the source. The Chrome package
-   has no key; the store signs it with the item's own.
+   leaves the key out, since the store rejects it.
 
 Listing texts: `amo-metadata.json` (Firefox) and `chrome-web-store.json` (Chrome). The app accepts the Chrome
-extension only by the IDs in `chromeExtensionIDs`; a new store item needs its ID there and an app release.
+extension only by the IDs in `chromeExtensionIDs` (`BrowserBridgeKit`); a new store item needs its ID there and an app
+release.

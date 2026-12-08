@@ -5,7 +5,7 @@ import Security
 public enum BrowserBridge {
     public static let hostName = "com.stenografista.speakers"
     public static let firefoxExtensionID = "speakers@stenografista.com"
-    public static let chromeExtensionIDs = ["naojjjagnleoamhmlaooaeeoffedamjb"]
+    public static let chromeExtensionIDs = ["pjpppaamamnpllpjlnligfhakaicdbnh"]
     static let chromiumProfileRoots = [
         "Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium",
         "BraveSoftware/Brave-Browser", "Microsoft Edge", "Vivaldi", "Arc/User Data"
