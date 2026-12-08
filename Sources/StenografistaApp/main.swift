@@ -82,6 +82,20 @@ if CommandLine.arguments.dropFirst().first == "--call-names", (3...4).contains(C
     exit(0)
 }
 
+if CommandLine.arguments.dropFirst().first == "--write-mcpb-files" {
+    guard CommandLine.arguments.count == 3 else {
+        fputs("Usage: --write-mcpb-files <directory>\n", stderr)
+        exit(2)
+    }
+    do {
+        try ClaudeDesktopExtension.writePackageFiles(to: CommandLine.arguments[2])
+        exit(0)
+    } catch {
+        fputs("Writing the Claude Desktop extension files failed: \(error)\n", stderr)
+        exit(1)
+    }
+}
+
 Log.configure(file: Log.appLogPath)
 
 CrashReporter.install()

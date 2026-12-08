@@ -11,6 +11,10 @@ INSTALL_DIR = /usr/local/bin
 LAUNCH_AGENT_DIR = $(HOME)/Library/LaunchAgents
 VERSION = $(shell /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
 DMG_NAME = $(APP_NAME).dmg
+MCP_HELPER = stenografista-mcp
+MCPB_DIR = .build/mcpb
+MCPB = $(APP_NAME).mcpb
+BUNDLE_VERSION = $(if $(APP_VERSION),$(APP_VERSION),0.0.0)
 
 MLX_METAL_DIR = .build/checkouts/mlx-swift/Source/Cmlx/mlx-generated/metal
 MLX_METALLIB = mlx.metallib
@@ -20,7 +24,7 @@ SPARKLE_BIN = .build/artifacts/sparkle/Sparkle/bin
 APPCAST_DIR = .build/appcast
 APPCAST_URL_PREFIX = https://github.com/pantafive/stenografista/releases/download/$(DMG_VERSION)/
 
-.PHONY: all build test bundle sign notarize install uninstall clean dmg release update metallib inject-version restore-version diag asan appcast doctor render-shots render-shots-app help
+.PHONY: all build test bundle sign mcpb notarize install uninstall clean dmg release update metallib inject-version restore-version diag asan appcast doctor render-shots render-shots-app help
 
 all: help
 
@@ -141,8 +145,8 @@ bundle: build
 		rsync -c $(BUILD_DIR)/$(MLX_METALLIB) $(APP_BUNDLE)/Contents/MacOS/$(MLX_METALLIB); \
 	fi
 	@rsync -c Resources/Info.plist $(APP_BUNDLE)/Contents/
-	@/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(if $(APP_VERSION),$(APP_VERSION),0.0.0)" \
-		-c "Set :CFBundleVersion $(if $(APP_VERSION),$(APP_VERSION),0.0.0)" $(APP_BUNDLE)/Contents/Info.plist
+	@/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(BUNDLE_VERSION)" \
+		-c "Set :CFBundleVersion $(BUNDLE_VERSION)" $(APP_BUNDLE)/Contents/Info.plist
 	@rsync -c Resources/entitlements.plist $(APP_BUNDLE)/Contents/Resources/
 	@if [ -f "Resources/AppIcon.icns" ]; then \
 		rsync -c Resources/AppIcon.icns $(APP_BUNDLE)/Contents/Resources/AppIcon.icns; \
@@ -184,10 +188,31 @@ sign: bundle
 				--entitlements Resources/entitlements.plist \
 				$(APP_BUNDLE); \
 		fi; \
+		$(MAKE) mcpb; \
 		echo "Signed: $(APP_BUNDLE)"; \
 	else \
 		echo "Signature up to date: $(APP_BUNDLE)"; \
 	fi
+
+MCPB_SIGN = codesign -s "$(or $(SIGN_IDENTITY),-)" --force $(if $(SIGN_IDENTITY),--options runtime --timestamp)
+
+mcpb:
+	@test -x $(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME) || { echo "Run make bundle first"; exit 1; }
+	@mkdir -p $(APP_BUNDLE)/Contents/Helpers
+	@rsync -c $(BUILD_DIR)/$(MCP_HELPER) $(APP_BUNDLE)/Contents/Helpers/$(MCP_HELPER)
+	@strip -x $(APP_BUNDLE)/Contents/Helpers/$(MCP_HELPER)
+	@rm -rf $(MCPB_DIR)
+	@$(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME) --write-mcpb-files $(MCPB_DIR)
+	@rsync -c $(MCPB_DIR)/server/mcp-tools.json $(APP_BUNDLE)/Contents/Resources/mcp-tools.json
+	@sips -s format png -Z 512 Resources/AppIcon.icns --out $(MCPB_DIR)/icon.png >/dev/null
+	@$(MCPB_SIGN) -i $(BUNDLE_ID).mcp $(APP_BUNDLE)/Contents/Helpers/$(MCP_HELPER)
+	@rsync -c $(APP_BUNDLE)/Contents/Helpers/$(MCP_HELPER) $(MCPB_DIR)/server/$(MCP_HELPER)
+	@rm -f $(MCPB)
+	@cd $(MCPB_DIR) && zip -qrX ../../$(MCPB) manifest.json icon.png server
+	@rsync -c $(MCPB) $(APP_BUNDLE)/Contents/Resources/$(MCPB)
+	@$(MCPB_SIGN) --entitlements Resources/entitlements.plist $(APP_BUNDLE)
+	@codesign --verify --deep --strict $(APP_BUNDLE)
+	@echo "Claude Desktop extension: $(MCPB)"
 
 notarize: sign
 	@echo "Submitting for notarization..."

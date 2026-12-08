@@ -39,7 +39,16 @@ public enum WebsiteShots {
         card.update(state: demoState(.idle, config: config), consentAppName: nil, recordingStartedAt: nil)
         library.callStatus = card
         NSApp.appearance = NSAppearance(named: appearance)
-        library.settings = SettingsViewController(app: app, agentRegistrar: AgentRegistrar(home: home.path))
+        let claudeDesktop = ClaudeDesktopExtension(home: home.path, claudeApp: { URL(fileURLWithPath: "/Applications/Claude.app") },
+                                                   package: { URL(fileURLWithPath: "/dev/null") })
+        for (path, json) in [(claudeDesktop.installedManifestPath, #"{"version":"\#(ClaudeDesktopExtension.version)"}"#),
+                             (claudeDesktop.settingsPath, #"{"isEnabled":true}"#)] {
+            let url = URL(fileURLWithPath: path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(json.utf8).write(to: url)
+        }
+        library.settings = SettingsViewController(app: app, agentRegistrar: AgentRegistrar(home: home.path),
+                                                  claudeDesktopExtension: claudeDesktop)
         try await capture(library: library, recording: recording, output: output, appearance: appearance)
     }
 

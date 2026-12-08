@@ -19,7 +19,8 @@ let package = Package(
         .macOS("14.2")
     ],
     products: [
-        .library(name: "Stenografista", targets: ["Stenografista"])
+        .library(name: "Stenografista", targets: ["Stenografista"]),
+        .executable(name: "stenografista-mcp", targets: ["StenografistaMCP"])
     ],
     dependencies: [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.17.7", traits: []),
@@ -69,6 +70,15 @@ let package = Package(
             ],
             path: "Sources/Stenografista"
         ),
+        .target(
+            name: "MCPBridge",
+            path: "Sources/MCPBridge"
+        ),
+        .executableTarget(
+            name: "StenografistaMCP",
+            dependencies: ["MCPBridge"],
+            path: "Sources/StenografistaMCP"
+        ),
         .executableTarget(
             name: "StenografistaApp",
             dependencies: ["BrowserBridgeKit", "Stenografista"],
@@ -79,6 +89,7 @@ let package = Package(
             dependencies: [
                 "BrowserBridgeKit",
                 "Stenografista",
+                "MCPBridge",
                 .product(name: "AudioCommon", package: "speech-swift")
             ],
             path: "Tests/StenografistaTests",
