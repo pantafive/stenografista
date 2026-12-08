@@ -5,6 +5,11 @@ import Security
 public enum BrowserBridge {
     public static let hostName = "com.stenografista.speakers"
     public static let firefoxExtensionID = "speakers@stenografista.com"
+    public static let chromeExtensionIDs = ["naojjjagnleoamhmlaooaeeoffedamjb"]
+    static let chromiumProfileRoots = [
+        "Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium",
+        "BraveSoftware/Brave-Browser", "Microsoft Edge", "Vivaldi", "Arc/User Data"
+    ]
     public static let socketPath = NSHomeDirectory() + "/Library/Application Support/Stenografista/browser-bridge.sock"
     public static let helperName = "stenografista-browser-host"
     public static let maxFrameBytes = 64 << 20
@@ -167,15 +172,37 @@ public enum BrowserBridge {
          "allowed_extensions": [firefoxExtensionID]]
     }
 
+    public static func chromeManifest(executablePath: String) -> [String: Any] {
+        ["name": hostName, "description": "Stenografista", "path": executablePath, "type": "stdio",
+         "allowed_origins": chromeExtensionIDs.map { "chrome-extension://\($0)/" }]
+    }
+
     public static func installHostManifests(hostPath: String?, home: String = NSHomeDirectory()) throws {
-        let path = home + "/Library/Application Support/Mozilla/NativeMessagingHosts/\(hostName).json"
-        guard let hostPath, FileManager.default.isExecutableFile(atPath: hostPath) else {
-            if FileManager.default.fileExists(atPath: path) { try FileManager.default.removeItem(atPath: path) }
-            return
+        let support = home + "/Library/Application Support/"
+        let file = "/NativeMessagingHosts/\(hostName).json"
+        let firefox = support + "Mozilla" + file
+        let chromium = chromiumProfileRoots.map { support + $0 }.filter { FileManager.default.fileExists(atPath: $0) }
+        var failures: [Error] = []
+        func attempt(_ action: () throws -> Void) {
+            do { try action() } catch { failures.append(error) }
         }
+        if let hostPath, FileManager.default.isExecutableFile(atPath: hostPath) {
+            attempt { try writeManifest(firefoxManifest(executablePath: hostPath), to: firefox) }
+            for root in chromium {
+                attempt { try writeManifest(chromeManifest(executablePath: hostPath), to: root + file) }
+            }
+        } else {
+            for path in [firefox] + chromium.map({ $0 + file }) where FileManager.default.fileExists(atPath: path) {
+                attempt { try FileManager.default.removeItem(atPath: path) }
+            }
+        }
+        if let first = failures.first { throw first }
+    }
+
+    static func writeManifest(_ manifest: [String: Any], to path: String) throws {
         try FileManager.default.createDirectory(atPath: URL(fileURLWithPath: path).deletingLastPathComponent().path,
                                                 withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(withJSONObject: firefoxManifest(executablePath: hostPath),
+        let data = try JSONSerialization.data(withJSONObject: manifest,
                                               options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         if FileManager.default.contents(atPath: path) != data { try data.write(to: URL(fileURLWithPath: path), options: .atomic) }
     }

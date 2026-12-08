@@ -1,19 +1,21 @@
 const api = globalThis.browser || globalThis.chrome;
 const HOST = 'com.stenografista.speakers';
 const STALE_MS = 7000;
+const LINK_ALARM = 'steno-link';
 const ICONS = {
   idle: { 16: 'icons/idle-16.png', 32: 'icons/idle-32.png' },
   live: { 16: 'icons/live-16.png', 32: 'icons/live-32.png' },
 };
 
-const tabs = new Map();
+const statusByTab = new Map();
 const framesByTab = new Map();
+const renderTimers = new Map();
 let app = { ok: null, at: 0, error: null, recording: false };
 let port = null;
 
 function setApp(next) {
   app = { ...app, ...next, at: Date.now() };
-  for (const tabId of tabs.keys()) render(tabId);
+  for (const tabId of statusByTab.keys()) render(tabId);
 }
 
 function connect() {
@@ -25,24 +27,29 @@ function connect() {
     return null;
   }
   port.onMessage.addListener((m) => {
-    if (m && m.type === 'app') setApp({ ok: !!m.connected, error: m.connected ? null : `Stenografista ${m.reason || 'not reachable'}`, recording: !!m.recording });
+    if (m && m.type === 'app') setApp({ ok: !!m.connected, error: m.connected ? null : m.reason || null, recording: !!m.recording });
   });
   port.onDisconnect.addListener((p) => {
     const err = (p && p.error) || api.runtime.lastError;
     port = null;
-    setApp({ ok: false, error: err ? err.message : 'Stenografista bridge closed' });
+    setApp({ ok: false, error: err ? err.message : 'bridge closed' });
   });
-  port.postMessage({ type: 'hello', protocol: 1, browser: /Firefox\//.test(navigator.userAgent) ? 'firefox' : 'chrome', extensionVersion: api.runtime.getManifest().version });
+  send({ type: 'hello', protocol: 1, browser: /Firefox\//.test(navigator.userAgent) ? 'firefox' : 'chrome', extensionVersion: api.runtime.getManifest().version });
   return port;
 }
 
-function deliver(tabId, frameId, payload) {
-  const p = connect();
-  if (p) p.postMessage({ type: 'status', protocol: 1, tabId, frameId, sentAt: Date.now(), payload });
+function send(message) {
+  if (!connect()) return;
+  try {
+    port.postMessage(message);
+  } catch (e) {
+    port = null;
+    setApp({ ok: false, error: e.message });
+  }
 }
 
 function render(tabId) {
-  const t = tabs.get(tabId);
+  const t = statusByTab.get(tabId);
   const live = t && Date.now() - t.at < STALE_MS && t.status.inCall && t.status.remoteTracks > 0;
   api.action.setIcon({ tabId, path: live ? ICONS.live : ICONS.idle }).catch(() => {});
   let text = '';
@@ -67,33 +74,39 @@ function title(t, live) {
 }
 
 api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg && msg.kind === 'popup') {
-    const t = tabs.get(msg.tabId);
+  if (!msg) return;
+  if (msg.kind === 'popup' && !sender.tab) {
+    const t = statusByTab.get(msg.tabId);
     sendResponse({ tab: t ? { ...t, stale: Date.now() - t.at >= STALE_MS } : null, app });
-    return false;
+    return;
   }
   const tabId = sender.tab && sender.tab.id;
-  if (tabId == null || !msg || msg.kind !== 'status') return;
-  const frames = (framesByTab.get(tabId) || new Map()).set(sender.frameId || 0, { status: msg.payload, at: Date.now() });
+  if (tabId == null || msg.kind !== 'status') return;
+  const now = Date.now();
+  const frames = framesByTab.get(tabId) || new Map();
+  frames.set(sender.frameId || 0, { status: msg.payload, at: now });
+  for (const [frameId, f] of frames) if (now - f.at >= STALE_MS) frames.delete(frameId);
   framesByTab.set(tabId, frames);
-  const fresh = [...frames.values()].filter((f) => Date.now() - f.at < STALE_MS);
   const rank = (f) => f.status.remoteTracks * 2 + (f.status.inCall ? 1 : 0);
-  tabs.set(tabId, fresh.reduce((a, b) => (rank(b) > rank(a) ? b : a)));
-  const t = msg.payload.timeline;
-  if (msg.payload.remoteTracks > 0 || t.segments.length || t.self.segments.length) deliver(tabId, sender.frameId || 0, msg.payload);
+  statusByTab.set(tabId, [...frames.values()].reduce((a, b) => (rank(b) > rank(a) ? b : a)));
+  const timeline = msg.payload.timeline;
+  if (msg.payload.remoteTracks > 0 || timeline.segments.length || timeline.self.segments.length) {
+    send({ type: 'status', protocol: 1, tabId, frameId: sender.frameId || 0, sentAt: now, payload: msg.payload });
+  }
   render(tabId);
-  setTimeout(() => render(tabId), STALE_MS + 100);
+  clearTimeout(renderTimers.get(tabId));
+  renderTimers.set(tabId, setTimeout(() => render(tabId), STALE_MS + 100));
 });
 
 api.tabs.onRemoved.addListener((tabId) => {
-  tabs.delete(tabId);
+  statusByTab.delete(tabId);
   framesByTab.delete(tabId);
+  clearTimeout(renderTimers.get(tabId));
+  renderTimers.delete(tabId);
 });
 
-api.alarms.create('steno-link', { periodInMinutes: 0.5 });
-api.alarms.onAlarm.addListener((a) => {
-  if (a.name !== 'steno-link') return;
-  const p = connect();
-  if (p) p.postMessage({ type: 'ping' });
+api.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === LINK_ALARM) send({ type: 'ping' });
 });
+api.alarms.get(LINK_ALARM).then((alarm) => alarm || api.alarms.create(LINK_ALARM, { periodInMinutes: 0.5 }));
 connect();

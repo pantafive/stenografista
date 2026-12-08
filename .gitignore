@@ -13,3 +13,4 @@ DerivedData/
 *.mobileprovision
 *.app.zip
 .claude/
+BrowserExtension/dist/

@@ -87,6 +87,6 @@
   }
 
   const api = { DEFAULTS, pickSpeaker, SpeakerTimeline };
+  root.StenoTimeline = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.StenoTimeline = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this);
+})(globalThis);

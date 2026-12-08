@@ -73,8 +73,7 @@
     const streamId = text(first(fields, 4));
     const deviceOf = text(first(fields, 6));
     if (streamId && /^\d{1,10}$/.test(streamId) && deviceOf) {
-      const type = first(fields, 2);
-      out.streams.push({ streamId: Number(streamId), deviceId: deviceOf, type: typeof type === 'number' ? type : null });
+      out.streams.push({ streamId: Number(streamId), deviceId: deviceOf });
     }
     const deviceId = text(first(fields, 1));
     const fullName = text(first(fields, 2));
@@ -84,8 +83,6 @@
         name: fullName,
         displayName: text(first(fields, 29)),
         self: fields.has(7),
-        avatar: text(first(fields, 3)),
-        accountKey: text(first(fields, 43)),
       };
       if (deviceId.includes('/devices/')) out.users.push(user);
       else if (deviceId.length <= 200 && !/\s/.test(deviceId)) out.pairs.push(user);
@@ -116,22 +113,16 @@
   }
 
   const api = { parse, extract, inflate, base64Bytes };
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = api;
-    return;
-  }
-  root.StenoMeet = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
 
   const steno = root.__steno;
   if (!steno || steno.meet) return;
   const streams = new Map();
   const users = new Map();
   const pairs = new Map();
-  const stats = { collectionMessages: 0, inflateFailures: 0, rosterResponses: 0, rosterFailures: 0 };
   function absorb(found) {
-    const now = steno._epochNow ? Math.round(steno._epochNow()) : Date.now();
-    for (const s of found.streams) streams.set(s.streamId, { firstSeenAt: now, ...streams.get(s.streamId), ...s });
-    for (const u of found.users) users.set(u.deviceId, { firstSeenAt: now, ...users.get(u.deviceId), ...u });
+    for (const s of found.streams) streams.set(s.streamId, s);
+    for (const u of found.users) users.set(u.deviceId, { ...users.get(u.deviceId), ...u });
     for (const u of found.pairs) if (pairs.size < 2000 || pairs.has(u.deviceId)) pairs.set(u.deviceId, u);
   }
 
@@ -142,52 +133,32 @@
     return Promise.resolve(null);
   }
 
-  steno._onDataChannel((ch) => {
+  steno.onDataChannel((ch) => {
     if (ch.label !== 'collections') return;
     ch.addEventListener('message', async (e) => {
       const raw = await toBytes(e.data);
       if (!raw) return;
-      stats.collectionMessages++;
-      const plain = await inflate(raw);
-      if (!plain) stats.inflateFailures++;
-      absorb(extract(plain || raw));
+      absorb(extract((await inflate(raw)) || raw));
     });
   });
 
-  const origFetch = root.fetch;
+  const nativeFetch = root.fetch;
   root.fetch = function (input) {
-    const p = origFetch.apply(this, arguments);
-    try {
-      const url = input && typeof input === 'object' && 'url' in input ? input.url : String(input);
-      if (url && url.includes('SyncMeetingSpaceCollections')) {
-        p.then((res) => res.clone().text())
-          .then((body) => {
-            stats.rosterResponses++;
-            let bytes;
-            try {
-              bytes = base64Bytes(body);
-            } catch {
-              stats.rosterFailures++;
-              return;
-            }
-            absorb(extract(bytes));
-          })
-          .catch(() => {});
-      }
-    } catch (e) {
-      console.debug('[Steno meet]', e);
+    const response = nativeFetch.apply(this, arguments);
+    const url = input && typeof input === 'object' && 'url' in input ? input.url : String(input);
+    if (url.includes('SyncMeetingSpaceCollections')) {
+      response
+        .then((res) => res.clone().text())
+        .then((body) => absorb(extract(base64Bytes(body))))
+        .catch(() => {});
     }
-    return p;
+    return response;
   };
 
   function tileName(deviceId) {
-    try {
-      const tile = document.querySelector(`[data-participant-id="${CSS.escape(deviceId)}"]`);
-      const el = tile && tile.querySelector('span.notranslate');
-      return el ? el.textContent.trim() || null : null;
-    } catch {
-      return null;
-    }
+    const tile = document.querySelector(`[data-participant-id="${CSS.escape(deviceId)}"]`);
+    const el = tile && tile.querySelector('span.notranslate');
+    return el ? el.textContent.trim() || null : null;
   }
 
   steno.meet = {
@@ -195,10 +166,11 @@
       const s = streams.get(source);
       if (!s) return null;
       const u = users.get(s.deviceId) || pairs.get(s.deviceId);
-      return { deviceId: s.deviceId, name: (u && (u.name || u.displayName)) || tileName(s.deviceId), self: !!(u && u.self) };
+      return { name: (u && (u.name || u.displayName)) || tileName(s.deviceId) };
     },
-    snapshot() {
-      return { stats: { ...stats }, streams: [...streams.values()], users: [...users.values()], pairs: pairs.size };
+    selfName() {
+      const me = [...users.values()].find((u) => u.self);
+      return me ? me.name || me.displayName : null;
     },
   };
-})(typeof globalThis !== 'undefined' ? globalThis : this);
+})(globalThis);

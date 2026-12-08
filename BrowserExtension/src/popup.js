@@ -27,10 +27,15 @@ async function refresh() {
     }),
   );
 
-  const c = document.getElementById('app');
-  c.className = 'app' + (app.ok === false ? ' bad' : '');
-  c.textContent =
-    app.ok === null ? 'Nothing sent to Stenografista yet.' : app.ok ? (app.recording ? 'Connected to Stenografista · recording.' : 'Connected to Stenografista.') : `Stenografista not reachable: ${app.error}`;
+  const link = document.getElementById('app');
+  link.className = 'app' + (app.ok === false ? ' bad' : '');
+  link.textContent = appText(app);
+}
+
+function appText(app) {
+  if (app.ok === null) return 'Nothing sent to Stenografista yet.';
+  if (!app.ok) return app.error ? `Stenografista not reachable: ${app.error}.` : 'Stenografista not reachable.';
+  return app.recording ? 'Connected to Stenografista · recording.' : 'Connected to Stenografista.';
 }
 
 refresh();

@@ -1,24 +1,13 @@
 {
   "manifest_version": 3,
   "name": "Stenografista",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Tells Stenografista on this Mac who speaks in a browser call, so transcripts carry participant names.",
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "speakers@stenografista.com",
-      "strict_min_version": "140.0",
-      "data_collection_permissions": {
-        "required": [
-          "personallyIdentifyingInfo",
-          "personalCommunications"
-        ]
-      }
-    }
-  },
   "icons": {
     "16": "icons/live-16.png",
     "32": "icons/live-32.png",
-    "48": "icons/live-48.png"
+    "48": "icons/live-48.png",
+    "128": "icons/live-128.png"
   },
   "action": {
     "default_icon": {
@@ -28,11 +17,6 @@
     "default_title": "Stenografista",
     "default_popup": "popup.html"
   },
-  "background": {
-    "scripts": [
-      "background.js"
-    ]
-  },
   "permissions": [
     "alarms",
     "nativeMessaging"
@@ -41,14 +25,26 @@
   "content_scripts": [
     {
       "matches": [
-        "https://meet.google.com/*",
+        "https://meet.google.com/*"
+      ],
+      "js": [
+        "timeline.js",
+        "hook.js",
+        "meet.js",
+        "report.js"
+      ],
+      "world": "MAIN",
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
         "https://meet.jit.si/*",
         "https://8x8.vc/*"
       ],
       "js": [
         "timeline.js",
         "hook.js",
-        "meet.js",
         "report.js"
       ],
       "world": "MAIN",
