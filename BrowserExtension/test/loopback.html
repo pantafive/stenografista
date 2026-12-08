@@ -5,7 +5,13 @@
 <title>Steno loopback</title>
 <script>
   window.__stenoHookSource = window.__steno ? 'extension' : 'page';
-  window.__stenoForceAnalyser = new URLSearchParams(location.search).has('analyser');
+  if (new URLSearchParams(location.search).has('analyser')) {
+    const sources = RTCRtpReceiver.prototype.getSynchronizationSources;
+    RTCRtpReceiver.prototype.getSynchronizationSources = function () {
+      return sources.call(this).map(({ audioLevel, ...rest }) => rest);
+    };
+    RTCRtpReceiver.prototype.getContributingSources = () => [];
+  }
   if (!window.__steno) {
     document.write('<script src="../src/timeline.js"><\/script><script src="../src/hook.js"><\/script><script src="../src/meet.js"><\/script>');
   }
@@ -22,7 +28,9 @@
   };
   const TOLERANCE_MS = 400;
   const MEET = new URLSearchParams(location.search).has('meet');
-  const NAMES = { A: 'Alice Example', B: 'Bob Example', C: 'Carol Example' };
+  const ENCODED = new URLSearchParams(location.search).has('encoded');
+  const ANALYSER = new URLSearchParams(location.search).has('analyser');
+  const NAMES = { A: 'Alice', B: 'Bob', C: 'Charlie' };
   const out = document.getElementById('out');
 
   async function run() {
@@ -51,6 +59,7 @@
     }
     const midToName = new Map();
     rx.ontrack = (e) => {
+      if (ENCODED) e.receiver.createEncodedStreams().readable.pipeTo(new WritableStream());
       const el = new Audio();
       el.muted = true;
       el.srcObject = new MediaStream([e.track]);
@@ -81,6 +90,11 @@
       for (const t of rx.getTransceivers()) {
         const ss = t.receiver.getSynchronizationSources()[0];
         if (ss) sources.set(midToName.get(t.mid), ss.source);
+      }
+      if (ENCODED) {
+        for (const t of tx.getTransceivers()) {
+          for (const r of (await t.sender.getStats()).values()) if (r.type === 'outbound-rtp') sources.set(midToName.get(t.mid), r.ssrc);
+        }
       }
     }
     for (const [name, source] of sources) {
@@ -132,6 +146,8 @@
     if (MEET) {
       for (const g of got) if (g.label !== NAMES[g.name]) failures.push(`meet: ${g.name} labelled ${g.label}`);
     } else if (got.some((g) => !/^Speaker \d$/.test(g.label))) failures.push('unexpected names without Meet announcements');
+    if (ANALYSER && !(result.levelSource.analyser > 0)) failures.push(`analyser: levels never came from the analyser ${JSON.stringify(result.levelSource)}`);
+    if (ENCODED && !(result.levelSource.encoded > 0)) failures.push(`encoded: levels never came from encoded frames ${JSON.stringify(result.levelSource)}`);
     if (!result.self || result.self.segments.length < 3) failures.push(`self: ${result.self ? result.self.segments.length : 'no'} segments of outgoing speech`);
     if (!result.self || !result.self.mute.length || result.self.mute[0].state !== 'sending') failures.push(`self: mute log ${JSON.stringify(result.self && result.self.mute)}`);
     const verdict = failures.length ? `FAIL\n${failures.join('\n')}` : 'PASS';

@@ -42,10 +42,10 @@ const collectionEvent = Uint8Array.from(
 test('collections event yields audio and video outputs and the user record', () => {
   const out = extract(collectionEvent);
   assert.deepEqual(out.streams, [
-    { streamId: 3405691582, deviceId: DEV, type: 1 },
-    { streamId: 999, deviceId: DEV, type: 2 },
+    { streamId: 3405691582, deviceId: DEV },
+    { streamId: 999, deviceId: DEV },
   ]);
-  assert.deepEqual(out.users, [{ deviceId: DEV, name: 'Alice Example', displayName: 'Alice', self: false, avatar: null, accountKey: null }]);
+  assert.deepEqual(out.users, [{ deviceId: DEV, name: 'Alice Example', displayName: 'Alice', self: false }]);
 });
 
 test('gzip and zlib channel payloads and base64 roster both decode', async () => {
@@ -54,7 +54,7 @@ test('gzip and zlib channel payloads and base64 roster both decode', async () =>
   assert.deepEqual(await inflate(Uint8Array.from(zlib.gzipSync(collectionEvent))), collectionEvent);
   const roster = Uint8Array.from(encode({ 2: { 2: { 2: [{ 1: DEV, 2: 'Alice Example', 7: 'uuid-self' }] } } }));
   const users = extract(base64Bytes(Buffer.from(roster).toString('base64'))).users;
-  assert.deepEqual(users, [{ deviceId: DEV, name: 'Alice Example', displayName: null, self: true, avatar: null, accountKey: null }]);
+  assert.deepEqual(users, [{ deviceId: DEV, name: 'Alice Example', displayName: null, self: true }]);
 });
 
 test('garbage and truncated input give nothing, without throwing', () => {

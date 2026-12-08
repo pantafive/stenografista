@@ -30,7 +30,15 @@ import Testing
         atPath: URL(fileURLWithPath: helper).deletingLastPathComponent().path, withIntermediateDirectories: true
     )
     #expect(FileManager.default.createFile(atPath: helper, contents: Data(), attributes: [.posixPermissions: 0o755]))
+    let support = home + "/Library/Application Support/"
+    try FileManager.default.createDirectory(atPath: support + "Google/Chrome", withIntermediateDirectories: true)
     try BrowserBridge.installHostManifests(hostPath: helper, home: home)
+    let chrome = support + "Google/Chrome/NativeMessagingHosts/com.stenografista.speakers.json"
+    let chromeData = try #require(FileManager.default.contents(atPath: chrome))
+    let chromeJSON = try #require(try JSONSerialization.jsonObject(with: chromeData) as? [String: Any])
+    #expect(chromeJSON["allowed_origins"] as? [String] == BrowserBridge.chromeExtensionIDs.map { "chrome-extension://\($0)/" })
+    #expect(chromeJSON["path"] as? String == helper)
+    #expect(!FileManager.default.fileExists(atPath: support + "Chromium"))
     let path = home + "/Library/Application Support/Mozilla/NativeMessagingHosts/com.stenografista.speakers.json"
     let data = try #require(FileManager.default.contents(atPath: path))
     let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -41,6 +49,7 @@ import Testing
     try FileManager.default.removeItem(atPath: helper)
     try BrowserBridge.installHostManifests(hostPath: helper, home: home)
     #expect(!FileManager.default.fileExists(atPath: path))
+    #expect(!FileManager.default.fileExists(atPath: chrome))
 }
 
 @Test func bridgeTrustsOnlyProcessesFromTheSameAppBundle() {
