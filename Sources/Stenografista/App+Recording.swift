@@ -224,7 +224,8 @@ extension App {
             }
 
             if autoStop {
-                micMonitor.startDeactivationPolling()
+                let session = result.session
+                micMonitor.startDeactivationPolling { session.systemSoundHeardAt }
                 log("Recording started")
             } else {
                 log("Recording started (manual, no mic user — stops only on user action)")

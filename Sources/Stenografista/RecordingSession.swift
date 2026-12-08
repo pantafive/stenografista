@@ -18,6 +18,10 @@ public final class RecordingSession: AudioCaptureDelegate {
     public var onFarEndSilence: ((Bool) -> Void)?
     private var farEndWatch = FarEndSilenceWatch()
 
+    private let soundLock = NSLock()
+    private var _systemSoundHeardAt: Date?
+    public var systemSoundHeardAt: Date? { soundLock.withLock { _systemSoundHeardAt } }
+
     private struct TrackState {
         var framesWritten: Int64 = 0
         var bytesPerFrame: Int = 0
@@ -104,7 +108,10 @@ public final class RecordingSession: AudioCaptureDelegate {
             try insertSilenceIfNeeded(now: now, writer: systemWriter!, track: &systemTrack, label: "System")
             try systemWriter?.write(samples)
             systemTrack.framesWritten += Int64(samples.count / systemTrack.bytesPerFrame)
-            if !systemHeardAudio, Self.carriesSound(samples) { systemHeardAudio = true }
+            if Self.carriesSound(samples) {
+                systemHeardAudio = true
+                soundLock.withLock { _systemSoundHeardAt = Date() }
+            }
         }
 
         checkForSilentCapture(now: now)
