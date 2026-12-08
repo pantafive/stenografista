@@ -334,3 +334,40 @@ private func makeTmpDir() -> String {
 private func cleanup(_ dir: String) {
     try? FileManager.default.removeItem(atPath: dir)
 }
+
+@Test func scanOnce_youngFileSkippedUnlessReady() {
+    let tmpDir = makeTmpDir()
+    defer { cleanup(tmpDir) }
+
+    let mergedPath = URL(fileURLWithPath: tmpDir).appendingPathComponent("2025-01-15_14-30-00_merged.m4a").path
+    FileManager.default.createFile(atPath: mergedPath, contents: Data())
+
+    let watcher = OutputDirectoryWatcher(outputDirectory: tmpDir, minFileAge: 600)
+
+    #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: true) == nil)
+    #expect(watcher.countPendingFiles(transcriptionEnabled: true, summaryEnabled: true) == 0)
+    let ready: Set<String> = [mergedPath]
+    #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: true, readyPaths: ready)
+        == .transcribe(mergedPath: mergedPath))
+    #expect(watcher.countPendingFiles(transcriptionEnabled: true, summaryEnabled: true, readyPaths: ready) == 1)
+}
+
+@Test func scanOnce_titleOnlyForNonEmptySummary() throws {
+    let tmpDir = makeTmpDir()
+    defer { cleanup(tmpDir) }
+
+    let mergedPath = URL(fileURLWithPath: tmpDir).appendingPathComponent("2025-01-15_14-30-00_merged.m4a").path
+    let srtPath = PathUtils.transcriptPath(for: mergedPath)
+    let summaryPath = PathUtils.summaryPath(for: mergedPath)
+    FileManager.default.createFile(atPath: mergedPath, contents: Data())
+    FileManager.default.createFile(atPath: srtPath, contents: Data())
+    FileManager.default.createFile(atPath: summaryPath, contents: Data("\n".utf8))
+
+    let watcher = OutputDirectoryWatcher(outputDirectory: tmpDir, minFileAge: 0)
+    #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: true) == nil)
+    #expect(watcher.countPendingFiles(transcriptionEnabled: true, summaryEnabled: true) == 0)
+
+    try "A short summary.".write(toFile: summaryPath, atomically: true, encoding: .utf8)
+    #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: true)
+        == .generateTitle(mergedPath: mergedPath, summaryPath: summaryPath))
+}

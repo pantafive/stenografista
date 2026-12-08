@@ -182,9 +182,13 @@ enum RecordingTabRenderer {
         pipelineQueuedThis: Bool = false,
         terminal: RecordingMetadata.ProcessingStatus.Terminal? = nil,
         terminalReason: String? = nil,
-        waitingForMemory: Bool = false
+        waitingForMemory: Bool = false,
+        pendingMessage: String? = nil
     ) -> DetailContent {
         guard hasSummary else {
+            if terminal == nil, let pendingMessage {
+                return emptyState(pendingMessage)
+            }
             switch terminal {
             case .noSpeech:
                 return emptyState(terminalReason ?? "No speech detected in this recording.")
@@ -212,15 +216,60 @@ enum RecordingTabRenderer {
         hasTranscript: Bool, transcriptPath: String,
         speakerNames: [String: String]? = nil,
         speakerColors: [String: String]? = nil,
-        pipelineProcessingThis: Bool = false
+        pipelineProcessingThis: Bool = false,
+        pendingMessage: String? = nil
     ) -> DetailContent {
         guard hasTranscript else {
+            if let pendingMessage { return emptyState(pendingMessage) }
             return emptyState(pipelineProcessingThis ? "Processing in progress\u{2026}" : "No transcript yet.")
         }
         guard let result = try? SRTParser.parse(contentsOf: transcriptPath) else {
             return emptyState("Failed to parse transcript.")
         }
         return DetailText.transcript(result.segments, names: speakerNames, colors: speakerColors)
+    }
+
+    enum QueueReason { case otherWork, call, none }
+
+    static func pendingMessage(
+        for state: RecordingCellView.PipelineState, progress: PipelineProgress?,
+        queueReason: QueueReason, hasTranscript: Bool = false
+    ) -> String? {
+        switch state {
+        case .queuedTranscription:
+            switch queueReason {
+            case .otherWork: return "Waiting to transcribe.\nStarts when the current task finishes."
+            case .call: return "Waiting to transcribe.\nStarts after the call ends."
+            case .none: return "Waiting to transcribe.\nStarts in a moment."
+            }
+        case .transcribing:
+            return ["Transcribing\u{2026}", progressLine(progress)].compactMap { $0 }.joined(separator: "\n")
+        case .summarizing:
+            return ["Summarizing\u{2026}", progressLine(progress)].compactMap { $0 }.joined(separator: "\n")
+        case .waitingForMemory:
+            return "Waiting for free memory.\nStarts automatically when other apps release some."
+        case .cancelled:
+            return hasTranscript
+                ? "Skipped.\nClick Process to summarize this recording."
+                : "Skipped.\nClick Process to transcribe and summarize this recording."
+        case .queuedSummary, .done, .failed, .noSpeech, .none:
+            return nil
+        }
+    }
+
+    static func progressLine(_ progress: PipelineProgress?) -> String? {
+        switch progress {
+        case .none, .transcribing, .summarizing:
+            return nil
+        case let .transcribingChunk(chunk, total):
+            return total > 0 ? "\(max(0, chunk - 1) * 100 / total)% done" : nil
+        case let .transcribingPercent(percent):
+            return "\(percent)% done"
+        case let .summarizingChunk(chunk, total):
+            return "Part \(chunk) of \(total)"
+        case let .some(progress):
+            return progress.compactText
+        }
     }
 
     static func emptyState(_ text: String) -> DetailContent {

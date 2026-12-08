@@ -171,6 +171,9 @@ extension RecordingManagerWindow: NSTableViewDelegate {
         if item.hasTranscript, item.hasSummary {
             return .done
         }
+        if let status, status.memoryDeferredPaths.contains(path) {
+            return .waitingForMemory
+        }
         if item.processingTerminal == .noSpeech {
             return .noSpeech
         }
@@ -181,6 +184,25 @@ extension RecordingManagerWindow: NSTableViewDelegate {
             return (status?.summaryMemoryAvailable ?? true) ? .queuedSummary : .waitingForMemory
         }
         return (status?.transcriptionMemoryAvailable ?? true) ? .queuedTranscription : .waitingForMemory
+    }
+
+    func pendingMessage(for item: RecordingItem, tab: Int) -> String? {
+        let outputPath = tab == 1 ? item.transcriptPath : item.summaryPath
+        guard !FileManager.default.fileExists(atPath: outputPath) else { return nil }
+        let state = pipelineState(for: item)
+        if state == .queuedTranscription, app?.config.transcriptionEnabled == false { return nil }
+        let status = app?.pipeline?.cachedStatus
+        let reason: RecordingTabRenderer.QueueReason
+        if app?.isCallActive == true {
+            reason = .call
+        } else if status?.isBusy == true {
+            reason = .otherWork
+        } else {
+            reason = .none
+        }
+        let progress = state == .transcribing || state == .summarizing ? status?.progressStatus : nil
+        return RecordingTabRenderer.pendingMessage(
+            for: state, progress: progress, queueReason: reason, hasTranscript: item.hasTranscript)
     }
 
     public func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {

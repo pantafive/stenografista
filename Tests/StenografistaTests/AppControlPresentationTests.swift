@@ -116,6 +116,29 @@ struct AppControlPresentationTests {
         #expect(RecordingCellView.statusText(for: .transcribing) == "Transcribing\u{2026}")
     }
 
+    @Test func pendingMessages() {
+        let message = RecordingTabRenderer.pendingMessage
+        #expect(message(.transcribing, .transcribingChunk(chunk: 86, of: 214), .none, false) == "Transcribing\u{2026}\n39% done")
+        #expect(message(.queuedTranscription, nil, .call, false) == "Waiting to transcribe.\nStarts after the call ends.")
+        #expect(message(.waitingForMemory, nil, .none, false)?.hasPrefix("Waiting for free memory.") == true)
+        #expect(message(.queuedSummary, nil, .none, false) == nil)
+        #expect(message(.done, nil, .none, false) == nil)
+        #expect(message(.transcribing, .transcribingPercent(40), .none, false) == "Transcribing\u{2026}\n40% done")
+        #expect(message(.summarizing, .summarizing, .none, false) == "Summarizing\u{2026}")
+        #expect(message(.cancelled, nil, .none, true) == "Skipped.\nClick Process to summarize this recording.")
+    }
+
+    @Test func progressSpansAllTracks() {
+        var track: (track: Int, total: Int)?
+        let fold = { (progress: PipelineProgress) in PostRecordingPipeline.overallProgress(progress, track: &track) }
+        #expect(fold(.transcribing(track: 1, of: 2)) == .transcribingPercent(0))
+        #expect(fold(.transcribingChunk(chunk: 51, of: 100)) == .transcribingPercent(25))
+        #expect(fold(.transcribing(track: 2, of: 2)) == .transcribingPercent(50))
+        #expect(fold(.transcribingChunk(chunk: 51, of: 100)) == .transcribingPercent(75))
+        #expect(fold(.writingTranscript) == .writingTranscript)
+        #expect(fold(.transcribingChunk(chunk: 3, of: 10)) == .transcribingChunk(chunk: 3, of: 10))
+    }
+
     @Test func dayTitles() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
