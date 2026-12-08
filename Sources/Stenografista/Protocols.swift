@@ -40,6 +40,8 @@ public protocol SessionLifecycle {
     var onCaptureSilent: ((String) -> Void)? { get set }
 
     var onFarEndSilence: ((Bool) -> Void)? { get set }
+
+    var systemSoundHeardAt: Date? { get }
 }
 
 extension RecordingSession: SessionLifecycle {}
@@ -231,6 +233,6 @@ public protocol MicMonitoring {
     func startMonitoring() throws
 
     func stopMonitoring()
-    func startDeactivationPolling()
+    func startDeactivationPolling(callAudioHeardAt: @escaping () -> Date?)
     func stopDeactivationPolling()
 }

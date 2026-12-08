@@ -4,6 +4,7 @@ import Foundation
 final class MockSession: AudioCaptureDelegate, SessionLifecycle {
     var onCaptureSilent: ((String) -> Void)?
     var onFarEndSilence: ((Bool) -> Void)?
+    var systemSoundHeardAt: Date?
     var stopCallCount = 0
     var samplesReceived: [(Data, AudioSourceType, AudioSampleInfo)] = []
     var errors: [Error] = []

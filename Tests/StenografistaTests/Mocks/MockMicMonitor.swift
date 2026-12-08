@@ -26,7 +26,7 @@ final class MockMicMonitor: MicMonitoring {
         isMonitoring = false
     }
 
-    func startDeactivationPolling() {
+    func startDeactivationPolling(callAudioHeardAt _: @escaping () -> Date?) {
         deactivationPollingStarted = true
     }
 

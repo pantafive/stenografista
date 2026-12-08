@@ -239,7 +239,7 @@ import Testing
     let testDir = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("stenografista-test-\(UUID().uuidString)").path
     defer { try? FileManager.default.removeItem(atPath: testDir) }
-    let session = try RecordingSession(config: Config(outputDirectory: testDir, keepWAVFiles: true))
+    let session = try RecordingSession(config: Config(outputDirectory: testDir + "/silent", keepWAVFiles: true))
     let info = AudioSampleInfo(sampleRate: 48000, channels: 1)
     let buffer = Data(repeating: 0x11, count: 960 * 2)
 
@@ -255,4 +255,23 @@ import Testing
     let micFrames = (try Data(contentsOf: URL(fileURLWithPath: session.micPath)).count - WAVWriter.headerSize) / 2
     let sysFrames = (try Data(contentsOf: URL(fileURLWithPath: session.systemPath)).count - WAVWriter.headerSize) / 2
     #expect(abs(micFrames - sysFrames) <= 4800 + 960, "mic \(micFrames) vs system \(sysFrames)")
+}
+
+@Test func recordingSessionNotesWhenSystemAudioLastCarriedSound() throws {
+    let testDir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("stenografista-test-\(UUID().uuidString)").path
+    let session = try RecordingSession(config: Config(outputDirectory: testDir + "/silent", keepWAVFiles: true))
+    let info = AudioSampleInfo(sampleRate: 48000, channels: 1)
+
+    session.audioCaptureDidReceiveSamples(Data(count: 200), source: .system, info: info)
+    session.audioCaptureDidReceiveSamples(Data(repeating: 0x42, count: 200), source: .microphone, info: info)
+    session.stopSync()
+    #expect(session.systemSoundHeardAt == nil)
+
+    let before = Date()
+    let sounding = try RecordingSession(config: Config(outputDirectory: testDir + "/sounding", keepWAVFiles: true))
+    sounding.audioCaptureDidReceiveSamples(Data(repeating: 0x42, count: 200), source: .system, info: info)
+    sounding.stopSync()
+    #expect(sounding.systemSoundHeardAt.map { $0 >= before } == true)
+
+    try? FileManager.default.removeItem(atPath: testDir)
 }

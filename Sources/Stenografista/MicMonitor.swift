@@ -20,6 +20,7 @@ final class MicMonitor: MicMonitoring {
     private var pollInProgress = false
     private var callAppBundleIDs: Set<String> = []
     private var micReleasedAt: Date?
+    private var callAudioHeardAt: () -> Date? = { nil }
 
     init(config: Config) {
         self.config = config
@@ -69,13 +70,14 @@ final class MicMonitor: MicMonitoring {
 
     // MARK: - Deactivation Polling
 
-    func startDeactivationPolling() {
+    func startDeactivationPolling(callAudioHeardAt: @escaping () -> Date?) {
         queue.async { [weak self] in
             guard let self, self.isMonitoring else { return }
 
             self.stopDeactivationPollingInternal()
             self.callAppBundleIDs = []
             self.micReleasedAt = nil
+            self.callAudioHeardAt = callAudioHeardAt
 
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now() + 5.0, repeating: 5.0)
@@ -138,11 +140,16 @@ final class MicMonitor: MicMonitoring {
     private func shouldHoldAfterMicRelease() -> Bool {
         let now = Date()
         let releasedAt = micReleasedAt ?? now
+        let silentFor = callAudioHeardAt().map { now.timeIntervalSince($0) } ?? .infinity
         let hold = MicReleasePolicy.shouldHold(
             callApps: callAppBundleIDs,
             playingApps: AudioProcessQuery.bundleIDsPlayingOutput(),
-            releasedFor: now.timeIntervalSince(releasedAt)
+            releasedFor: now.timeIntervalSince(releasedAt),
+            silentFor: silentFor
         )
+        if !hold, micReleasedAt != nil, silentFor >= MicReleasePolicy.maxSilenceSeconds {
+            log("Call audio silent for \(Int(MicReleasePolicy.maxSilenceSeconds))s — ending the hold")
+        }
         if hold, micReleasedAt == nil {
             micReleasedAt = now
             log("Mic released but call app still playing (\(callAppBundleIDs.sorted().joined(separator: ", "))) — " +
@@ -410,8 +417,11 @@ final class MicMonitor: MicMonitoring {
 
 enum MicReleasePolicy {
     static let maxHoldSeconds: TimeInterval = 15 * 60
+    static let maxSilenceSeconds: TimeInterval = 60
 
-    static func shouldHold(callApps: Set<String>, playingApps: Set<String>, releasedFor: TimeInterval) -> Bool {
-        releasedFor < maxHoldSeconds && !callApps.isDisjoint(with: playingApps)
+    static func shouldHold(
+        callApps: Set<String>, playingApps: Set<String>, releasedFor: TimeInterval, silentFor: TimeInterval
+    ) -> Bool {
+        releasedFor < maxHoldSeconds && silentFor < maxSilenceSeconds && !callApps.isDisjoint(with: playingApps)
     }
 }
