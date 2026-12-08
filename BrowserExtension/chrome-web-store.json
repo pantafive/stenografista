@@ -1,20 +1,23 @@
 {
   "category": "Communication",
   "language": "English",
-  "summary": "Shows participant names in Stenografista transcripts of browser calls. Needs the Stenografista app for Mac.",
-  "description": "Stenografista records and transcribes calls on a Mac. In a browser call, this extension tells the app who speaks at each moment and what each participant is called, so the transcript shows names instead of Voice 1 and Voice 2.\n\nSupported calls: Google Meet (names and who speaks when) and Jitsi Meet (names).\n\nThe extension needs the Stenografista app running on the same Mac. Participant names and speaking times go only to that app. The extension sends nothing to the internet, has no account and keeps no data of its own. It does not run in incognito windows.",
+  "summary": "Puts participant names from Google Meet and Jitsi Meet calls into Stenografista transcripts. Needs the Stenografista app for Mac.",
+  "description": "Know who said what in your Google Meet and Jitsi Meet transcripts.\n\nStenografista is a free Mac app that records your calls and turns them into a transcript and a summary, right on your Mac. In a browser call it can tell the voices apart, but it can't know whose they are. So the transcript says Voice 1 and Voice 2, and you have to work out who is who.\n\nThis extension fills in the names. In Google Meet and Jitsi Meet it sees who is speaking and the name shown in the call, and passes that to the app. Each line of the transcript then carries the name of the person who said it.\n\nHow to start:\n1. Install Stenografista from stenografista.com.\n2. Add this extension.\n3. Join a call in Chrome. The names appear in the transcript on their own.\n\nEverything stays on your computer. The extension passes what it sees only to the app on the same Mac and sends nothing to the internet. There is no account to create. Without the app the extension does nothing, and it doesn't run in incognito windows.",
   "homepage": "https://stenografista.com/extension/",
   "support_url": "https://github.com/pantafive/stenografista/issues",
   "privacy_policy_url": "https://github.com/pantafive/stenografista/blob/main/BrowserExtension/PRIVACY.md",
   "privacy_practices": {
-    "single_purpose": "Tell the Stenografista app on the same Mac who speaks when in a browser call, so its transcript names the speakers.",
+    "single_purpose": "Tell the Stenografista app on the same Mac who speaks when in a browser call and what each participant is called, so its transcript names the speakers.",
     "permissions": {
-      "nativeMessaging": "Passes participant names and speaking times to the Stenografista app on the same Mac. This is the only place the data goes.",
-      "alarms": "Checks every 30 seconds that the link to the Stenografista app is open, so the toolbar badge shows when the app is not reachable.",
+      "nativeMessaging": "Sends participant names and speaking times to the Stenografista app on the same Mac. The data goes nowhere else.",
+      "alarms": "Checks every 30 seconds that the connection to the app is open, so the toolbar badge shows when the app is not reachable.",
       "host_permissions": "Content scripts run only on Google Meet and Jitsi Meet call pages to read participant names, the audio levels of remote participants and when the user's own microphone sends sound."
     },
     "remote_code": false,
-    "data_collected": ["Personally identifiable information", "Personal communications"],
+    "data_collected": [
+      "Personally identifiable information",
+      "Personal communications"
+    ],
     "certifications": "Data is not sold, not used for purposes unrelated to the single purpose and not used for creditworthiness or lending."
   }
 }
