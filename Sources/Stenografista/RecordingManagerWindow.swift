@@ -170,6 +170,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var lastPipelineProcessingThis: Bool = false
 
     private var lastPipelineQueuedThis: Bool = false
+    private var lastPendingMessage: String?
 
     var cachedConfig: Config
 
@@ -281,29 +282,27 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                 guard let self, self.window?.isVisible == true else { return }
                 self.scheduleVisibleRowRefresh()
                 guard let item = self.selectedItem else { return }
-                let pipeline = self.app?.pipeline
-                let mergedPath = item.mergedPath
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                    let status = pipeline?.cachedStatus
-                    let processingThis = status?.currentMergedPath == mergedPath
-                    let queuedThis = status?.queuedResummarizePaths.contains(mergedPath) ?? false
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self else { return }
-                        guard processingThis != self.lastPipelineProcessingThis
-                            || queuedThis != self.lastPipelineQueuedThis else { return }
-                        self.lastPipelineProcessingThis = processingThis
-                        self.lastPipelineQueuedThis = queuedThis
-                        self.pendingStatusRefresh?.cancel()
-                        let work = DispatchWorkItem { [weak self] in
-                            guard let self, let item = self.selectedItem else { return }
-                            RecordingContentCache.invalidate(for: item.mergedPath)
-                            self.loadContentForSelectedTab()
-                            self.updateProcessButton()
-                        }
-                        self.pendingStatusRefresh = work
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
-                    }
+                let status = self.app?.pipeline?.cachedStatus
+                let processingThis = status?.currentMergedPath == item.mergedPath
+                let queuedThis = status?.queuedResummarizePaths.contains(item.mergedPath) ?? false
+                let message = self.pendingMessage(for: item, tab: self.detailTab)
+                guard processingThis != self.lastPipelineProcessingThis
+                    || queuedThis != self.lastPipelineQueuedThis
+                    || message != self.lastPendingMessage else { return }
+                self.lastPipelineProcessingThis = processingThis
+                self.lastPipelineQueuedThis = queuedThis
+                self.lastPendingMessage = message
+                guard self.pendingStatusRefresh == nil else { return }
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self else { return }
+                    self.pendingStatusRefresh = nil
+                    guard let item = self.selectedItem else { return }
+                    RecordingContentCache.invalidate(for: item.mergedPath)
+                    self.loadContentForSelectedTab()
+                    self.updateProcessButton()
                 }
+                self.pendingStatusRefresh = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
             }
         }
 
@@ -1137,11 +1136,13 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             selectionByTab[currentTab] = item.mergedPath
             lastPipelineProcessingThis = false
             lastPipelineQueuedThis = false
+            lastPendingMessage = nil
             showRecordingDetail(item)
         } else {
             selectedItem = nil
             lastPipelineProcessingThis = false
             lastPipelineQueuedThis = false
+            lastPendingMessage = nil
             updateRegenerateButtonVisibility()
             showEmptyState()
         }
@@ -1372,6 +1373,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         let mergedPath = item.mergedPath
 
         let pipelineProcessingThis = lastPipelineProcessingThis
+        let pendingMessage = self.pendingMessage(for: item, tab: tab)
 
         let hostName = app?.config.hostName
         let pipeline = app?.pipeline
@@ -1395,16 +1397,17 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             switch tab {
             case 1: content = RecordingTabRenderer.renderTranscriptTab(
                     hasTranscript: hasTranscriptNow, transcriptPath: transcriptPath,
-                    speakerNames: speakerNames, speakerColors: speakerColors, pipelineProcessingThis: pipelineProcessingThis)
+                    speakerNames: speakerNames, speakerColors: speakerColors,
+                    pipelineProcessingThis: pipelineProcessingThis, pendingMessage: pendingMessage)
             default: content = RecordingTabRenderer.renderSummaryTab(
                     hasSummary: hasSummaryNow, summaryPath: summaryPath,
                     pipelineProcessingThis: pipelineProcessingThis, pipelineQueuedThis: pipelineQueuedThis,
                     terminal: metadata?.processing?.terminal, terminalReason: metadata?.processing?.lastReason,
-                    waitingForMemory: waitingForMemory)
+                    waitingForMemory: waitingForMemory, pendingMessage: pendingMessage)
             }
 
             DispatchQueue.main.async { [weak self] in
-                if !pipelineProcessingThis, !pipelineQueuedThis, !waitingForMemory {
+                if pendingMessage == nil, !pipelineProcessingThis, !pipelineQueuedThis, !waitingForMemory {
                     RecordingContentCache.set(content, forKey: cacheKey)
                 }
                 guard let self,

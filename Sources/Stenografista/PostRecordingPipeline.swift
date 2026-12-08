@@ -84,6 +84,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private static let maxSummaryAttempts = 3
 
     private var _memoryDeferredPaths: Set<String> = []
+    private var _readyPaths: Set<String> = []
+    private var _transcriptionTrack: (track: Int, total: Int)?
     private var _pendingResummarize: [PendingResummarize] = []
 
     private var _pendingRetranscribe: [String: RecordingMetadata.STTSettings] = [:]
@@ -357,6 +359,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     public func transcribe(mergedPath: String) {
         queue.async {
             guard let transcriber = self.transcriber else { return }
+            self._readyPaths.insert(mergedPath)
             guard !self._isTranscribing, !self._isSummarizing, !self._isMerging else {
                 self.log("Deferring transcription for \(mergedPath): another heavy op in progress")
                 return
@@ -365,28 +368,33 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                 self.log("Deferring transcription for \(mergedPath): call in progress")
                 return
             }
-            guard MemoryPressureGuard.isSufficient(for: "transcription",
-                                                   minimumBytes: MemoryPressureGuard.transcriptionMinimumBytes) else {
-                let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
-                self.log("Deferring transcription for \(mergedPath) — insufficient memory (\(availMB) MB available)")
-                self._memoryDeferredPaths.insert(mergedPath)
-                self.startMemoryPollIfNeeded()
-                self.onError?("Transcription Deferred",
-                              "Not enough free memory (\(availMB) MB). " +
-                              "Will retry automatically when memory is available.")
-                self.notifyStatusChange()
-                return
-            }
+            guard !self.deferTranscriptionIfLowMemory(mergedPath) else { return }
             if !transcriber.modelsReady, transcriber.modelLoadingError == nil {
                 transcriber.startLoadingModels()
             }
             self._isTranscribing = true
+            self._readyPaths.remove(mergedPath)
             self._currentMergedPath = mergedPath
             self._progressStatus = transcriber.modelsReady ? .extractingAudio : .loadingModels
             self.log("Starting transcription for \(mergedPath)")
             transcriber.transcribeAsync(mergedPath)
             self.notifyStatusChange()
         }
+    }
+
+    private func deferTranscriptionIfLowMemory(_ mergedPath: String) -> Bool {
+        guard !MemoryPressureGuard.isSufficient(for: "transcription",
+                                                minimumBytes: MemoryPressureGuard.transcriptionMinimumBytes) else {
+            return false
+        }
+        let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
+        log("Deferring transcription for \(mergedPath) — insufficient memory (\(availMB) MB available)")
+        _memoryDeferredPaths.insert(mergedPath)
+        startMemoryPollIfNeeded()
+        onError?("Transcription Deferred",
+                 "Not enough free memory (\(availMB) MB). Will retry automatically when memory is available.")
+        notifyStatusChange()
+        return true
     }
 
     // MARK: - Directory Watcher
@@ -544,13 +552,15 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         let work = watcher.scanOnce(
             transcriptionEnabled: callActive ? false : config.transcriptionEnabled,
             summaryEnabled: callActive ? false : config.summaryEnabled,
-            excludePaths: excludePaths
+            excludePaths: excludePaths,
+            readyPaths: _readyPaths
         )
         if let work {
             let pendingCount = watcher.countPendingFiles(
                 transcriptionEnabled: callActive ? false : config.transcriptionEnabled,
                 summaryEnabled: callActive ? false : config.summaryEnabled,
-                excludePaths: excludePaths
+                excludePaths: excludePaths,
+                readyPaths: _readyPaths
             )
             if _fileQueueTotal == 0 {
                 _fileQueueTotal = pendingCount
@@ -1187,13 +1197,33 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             guard let self else { return }
             Log.info("Transcription progress: \(progress.compactText)", tag: "Pipeline")
             self.queue.async {
-                self._progressStatus = progress
+                self._progressStatus = Self.overallProgress(progress, track: &self._transcriptionTrack)
                 self.notifyStatusChangeThrottled()
             }
         }
         transcriber?.onTranscriptionComplete = { [weak self] mergedPath, result in
             guard let self else { return }
             self.queue.async { self.handleTranscriptionComplete(mergedPath: mergedPath, result: result) }
+        }
+    }
+
+    /// Tracks are transcribed one after another and each reports its own chunks; fold them into one percentage.
+    static func overallProgress(
+        _ progress: PipelineProgress, track: inout (track: Int, total: Int)?
+    ) -> PipelineProgress {
+        switch progress {
+        case let .transcribing(current, total):
+            track = (current, total)
+            return total > 1 ? .transcribingPercent((current - 1) * 100 / total) : progress
+        case let .transcribingChunk(chunk, chunks):
+            guard let track, track.total > 1, chunks > 0 else { return progress }
+            return .transcribingPercent(((track.track - 1) * chunks + chunk - 1) * 100 / (chunks * track.total))
+        case let .transcribingPercent(percent):
+            guard let track, track.total > 1 else { return progress }
+            return .transcribingPercent(((track.track - 1) * 100 + percent) / track.total)
+        default:
+            track = nil
+            return progress
         }
     }
 

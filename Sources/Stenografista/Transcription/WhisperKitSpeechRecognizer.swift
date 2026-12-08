@@ -101,8 +101,9 @@ public final class WhisperKitSpeechRecognizer: SpeechRecognizer, @unchecked Send
 
         let options = Self.makeDecodingOptions(language: language)
 
+        let totalWindows = max(1, Int((audioDuration / 30).rounded(.up)))
         let callback: TranscriptionCallback = { [self] progress in
-            self.onChunkProgress?(progress.windowId + 1, progress.windowId + 1)
+            self.onChunkProgress?(min(progress.windowId + 1, totalWindows), totalWindows)
             return nil
         }
 

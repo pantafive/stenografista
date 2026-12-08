@@ -47,7 +47,10 @@ public final class OutputDirectoryWatcher {
         log("Stopped watching")
     }
 
-    public func scanOnce(transcriptionEnabled: Bool, summaryEnabled: Bool, excludePaths: Set<String> = []) -> PendingWork? {
+    public func scanOnce(
+        transcriptionEnabled: Bool, summaryEnabled: Bool,
+        excludePaths: Set<String> = [], readyPaths: Set<String> = []
+    ) -> PendingWork? {
         let fm = FileManager.default
 
         guard let files = try? fm.contentsOfDirectory(atPath: outputDirectory) else { return nil }
@@ -58,7 +61,8 @@ public final class OutputDirectoryWatcher {
             return mergeWork
         }
 
-        let eligible = collectEligibleM4AFiles(from: files, excludePaths: excludePaths, now: now, fm: fm)
+        let eligible = collectEligibleM4AFiles(
+            from: files, excludePaths: excludePaths, readyPaths: readyPaths, now: now, fm: fm)
 
         if transcriptionEnabled {
             for entry in eligible where !fm.fileExists(atPath: entry.srtPath) {
@@ -79,6 +83,7 @@ public final class OutputDirectoryWatcher {
                     if meta.title != nil { continue }
                     if meta.titleEditedByUser { continue }
                 }
+                guard hasSummaryText(atPath: entry.summaryPath) else { continue }
                 return .generateTitle(mergedPath: entry.mergedPath, summaryPath: entry.summaryPath)
             }
         }
@@ -114,6 +119,7 @@ public final class OutputDirectoryWatcher {
     private func collectEligibleM4AFiles(
         from files: [String],
         excludePaths: Set<String>,
+        readyPaths: Set<String>,
         now: Date,
         fm: FileManager
     ) -> [(mergedPath: String, srtPath: String, summaryPath: String)] {
@@ -122,12 +128,19 @@ public final class OutputDirectoryWatcher {
             .sorted()
             .compactMap { filename -> (mergedPath: String, srtPath: String, summaryPath: String)? in
                 let mergedPath = URL(fileURLWithPath: outputDirectory).appendingPathComponent(filename).path
-                guard !isFileTooYoung(atPath: mergedPath, now: now, fm: fm) else { return nil }
+                guard readyPaths.contains(mergedPath) || !isFileTooYoung(atPath: mergedPath, now: now, fm: fm) else {
+                    return nil
+                }
                 guard !excludePaths.contains(mergedPath) else { return nil }
                 let srtPath = PathUtils.transcriptPath(for: mergedPath)
                 let summaryPath = PathUtils.summaryPath(for: mergedPath)
                 return (mergedPath, srtPath, summaryPath)
             }
+    }
+
+    private func hasSummaryText(atPath path: String) -> Bool {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
+        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func isFileTooYoung(atPath path: String, now: Date, fm: FileManager) -> Bool {
@@ -136,7 +149,10 @@ public final class OutputDirectoryWatcher {
         return now.timeIntervalSince(modDate) < minFileAge
     }
 
-    public func countPendingFiles(transcriptionEnabled: Bool, summaryEnabled: Bool, excludePaths: Set<String> = []) -> Int {
+    public func countPendingFiles(
+        transcriptionEnabled: Bool, summaryEnabled: Bool,
+        excludePaths: Set<String> = [], readyPaths: Set<String> = []
+    ) -> Int {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(atPath: outputDirectory) else { return 0 }
 
@@ -167,9 +183,7 @@ public final class OutputDirectoryWatcher {
         for filename in mergedFiles {
             let mergedPath = URL(fileURLWithPath: outputDirectory).appendingPathComponent(filename).path
 
-            if let attrs = try? fm.attributesOfItem(atPath: mergedPath),
-               let modDate = attrs[.modificationDate] as? Date,
-               now.timeIntervalSince(modDate) < minFileAge {
+            if !readyPaths.contains(mergedPath), isFileTooYoung(atPath: mergedPath, now: now, fm: fm) {
                 continue
             }
 
@@ -183,12 +197,8 @@ public final class OutputDirectoryWatcher {
             } else if summaryEnabled, fm.fileExists(atPath: srtPath), !fm.fileExists(atPath: summaryPath) {
                 count += 1
             } else if summaryEnabled, fm.fileExists(atPath: summaryPath) {
-                let metaPath = PathUtils.metaPath(for: mergedPath)
-                if let meta = RecordingMetadataStore.load(from: metaPath) {
-                    if meta.title == nil, !meta.titleEditedByUser {
-                        count += 1
-                    }
-                } else {
+                let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))
+                if meta?.title == nil, meta?.titleEditedByUser != true, hasSummaryText(atPath: summaryPath) {
                     count += 1
                 }
             }

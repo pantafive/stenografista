@@ -61,6 +61,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
 
     public var config: Config { _cachedConfig }
     public var state: State { queue.sync { _state } }
+    public var isCallActive: Bool { queue.sync { _state == .recording || _state == .stopping || _isMicActive } }
     public var isMonitoring: Bool { queue.sync { _isMonitoring } }
     public var recordingConfirmed: Bool { queue.sync { _recordingConfirmed } }
     public var consentTimeout: TimeInterval { _cachedConfig.consentTimeoutSeconds }
