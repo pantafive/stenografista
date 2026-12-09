@@ -83,6 +83,8 @@ public struct RecordingMetadata: Sendable {
 
     public var summary: SummarySettings?
 
+    public var autoSummary = true
+
     public var summaryLanguage: String?
 
     public var speakers: [String: SpeakerMeta]?
@@ -298,6 +300,7 @@ public struct RecordingMetadata: Sendable {
         }
 
         lines.append(contentsOf: summaryYAMLLines())
+        lines.append(contentsOf: autoSummary ? [] : ["autoSummary: false"])
 
         if let summaryLanguage {
             lines.append("summaryLanguage: \(yamlQuote(summaryLanguage))")
@@ -413,6 +416,7 @@ public struct RecordingMetadata: Sendable {
             )
         }
 
+        meta.autoSummary = dict["autoSummary"] != "false"
         meta.summaryLanguage = dict["summaryLanguage"]
         meta.micRestarts = parseMicRestarts(dict)
         meta.micEchoSegmentsDropped = dict["micEchoSegmentsDropped"].flatMap { Int($0) }

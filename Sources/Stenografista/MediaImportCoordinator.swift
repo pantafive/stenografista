@@ -13,10 +13,11 @@ public final class MediaImportCoordinator: @unchecked Sendable {
 
     public init() { /* no-op */ }
 
-    public func importFiles(_ urls: [URL], into directory: String, completion: @escaping (Outcome) -> Void) {
+    public func importFiles(_ urls: [URL], into directory: String, autoSummary: Bool = true,
+                            completion: @escaping (Outcome) -> Void) {
         queue.async {
             for url in urls {
-                completion(Self.importOne(url, into: directory))
+                completion(Self.importOne(url, into: directory, autoSummary: autoSummary))
             }
         }
     }
@@ -25,7 +26,7 @@ public final class MediaImportCoordinator: @unchecked Sendable {
         queue.async { Self.removeStaleStaging(in: directory) }
     }
 
-    static func importOne(_ source: URL, into directory: String, now: Date = Date()) -> Outcome {
+    static func importOne(_ source: URL, into directory: String, now: Date = Date(), autoSummary: Bool = true) -> Outcome {
         let filename = source.lastPathComponent
         guard source.isFileURL,
               (try? source.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else {
@@ -55,6 +56,7 @@ public final class MediaImportCoordinator: @unchecked Sendable {
             var meta = RecordingMetadata(sourceApp: nil, createdAt: probe.creationDate)
             meta.dateSource = probe.dateSource
             meta.source = "import"
+            meta.autoSummary = autoSummary
             meta.importInfo = .init(originalFilename: filename, sourceBytes: probe.sourceBytes, sha256: sha, importedAt: now)
             meta.applyImportSource(title: probe.title, path: source.standardizedFileURL.path)
             let mergedPath = URL(fileURLWithPath: directory).appendingPathComponent(mergedName).path

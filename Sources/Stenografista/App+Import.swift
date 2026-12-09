@@ -48,7 +48,7 @@ extension App {
     }
 
     private func importMedia(_ urls: [URL], into directory: String, completion: @escaping (Result<String, Error>) -> Void) {
-        importer.importFiles(urls, into: directory) { outcome in
+        importer.importFiles(urls, into: directory, autoSummary: config.summaryEnabled) { outcome in
             self.queue.async {
                 switch outcome {
                 case .imported(let mergedPath, let filename):

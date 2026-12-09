@@ -7,6 +7,8 @@ public enum ConfigStore {
         static let outputDirectory = "outputDirectory"
         static let sttModel = "sttModel"
         static let sttLanguage = "sttLanguage"
+        static let preciseWordTiming = "preciseWordTiming"
+        static let summaryEnabled = "summaryEnabled"
         static let summaryPrompt = "summaryPrompt"
         static let summaryCustomPrompt = "summaryCustomPrompt"
         static let summaryModel = "summaryModel"
@@ -27,6 +29,8 @@ public enum ConfigStore {
         d.set(config.outputDirectory, forKey: Key.outputDirectory)
         d.set(config.sttModel.rawValue, forKey: Key.sttModel)
         d.set(config.sttLanguage, forKey: Key.sttLanguage)
+        d.set(config.preciseWordTiming, forKey: Key.preciseWordTiming)
+        d.set(config.summaryEnabled, forKey: Key.summaryEnabled)
         d.set(config.summaryPrompt.rawValue, forKey: Key.summaryPrompt)
         d.set(config.summaryCustomPrompt, forKey: Key.summaryCustomPrompt)
         d.set(config.summaryModel, forKey: Key.summaryModel)
@@ -96,12 +100,23 @@ public enum ConfigStore {
         config.mcpServerEnabled = d.bool(forKey: Key.mcpServerEnabled)
         config.preventSleepWhileProcessing = d.object(forKey: Key.preventSleepWhileProcessing) as? Bool
             ?? config.preventSleepWhileProcessing
+        config.preciseWordTiming = resolvePreciseWordTiming(in: d)
+        config.summaryEnabled = d.object(forKey: Key.summaryEnabled) as? Bool ?? config.summaryEnabled
 
         config.gracePeriodSeconds = max(0, min(120, config.gracePeriodSeconds))
         config.consentTimeoutSeconds = max(1, min(300, config.consentTimeoutSeconds))
         config.debounceSeconds = max(0, min(10, config.debounceSeconds))
 
         return config
+    }
+
+    static let earlierLaunchMarkers = ["SUHasLaunchedBefore", "didCleanOrphanedModelCachesV2"]
+
+    static func resolvePreciseWordTiming(in store: UserDefaults) -> Bool {
+        if let saved = store.object(forKey: Key.preciseWordTiming) as? Bool { return saved }
+        let launchedBefore = earlierLaunchMarkers.contains { store.object(forKey: $0) != nil }
+        store.set(launchedBefore, forKey: Key.preciseWordTiming)
+        return launchedBefore
     }
 
     // MARK: - System audio tone test

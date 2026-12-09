@@ -71,7 +71,8 @@ public final class OutputDirectoryWatcher {
         }
 
         if summaryEnabled {
-            for entry in eligible where fm.fileExists(atPath: entry.srtPath) && !fm.fileExists(atPath: entry.summaryPath) {
+            for entry in eligible where fm.fileExists(atPath: entry.srtPath) && !fm.fileExists(atPath: entry.summaryPath)
+                && Self.allowsAutoSummary(entry.mergedPath) {
                 return .summarize(mergedPath: entry.mergedPath, srtPath: entry.srtPath)
             }
         }
@@ -82,6 +83,7 @@ public final class OutputDirectoryWatcher {
                 if let meta = RecordingMetadataStore.load(from: metaPath) {
                     if meta.title != nil { continue }
                     if meta.titleEditedByUser { continue }
+                    if !meta.autoSummary { continue }
                 }
                 guard hasSummaryText(atPath: entry.summaryPath) else { continue }
                 return .generateTitle(mergedPath: entry.mergedPath, summaryPath: entry.summaryPath)
@@ -136,6 +138,10 @@ public final class OutputDirectoryWatcher {
                 let summaryPath = PathUtils.summaryPath(for: mergedPath)
                 return (mergedPath, srtPath, summaryPath)
             }
+    }
+
+    static func allowsAutoSummary(_ mergedPath: String) -> Bool {
+        RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))?.autoSummary != false
     }
 
     private func hasSummaryText(atPath path: String) -> Bool {
@@ -195,10 +201,11 @@ public final class OutputDirectoryWatcher {
             if transcriptionEnabled, !fm.fileExists(atPath: srtPath) {
                 count += 1
             } else if summaryEnabled, fm.fileExists(atPath: srtPath), !fm.fileExists(atPath: summaryPath) {
-                count += 1
+                if Self.allowsAutoSummary(mergedPath) { count += 1 }
             } else if summaryEnabled, fm.fileExists(atPath: summaryPath) {
                 let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))
-                if meta?.title == nil, meta?.titleEditedByUser != true, hasSummaryText(atPath: summaryPath) {
+                if meta?.title == nil, meta?.titleEditedByUser != true, meta?.autoSummary != false,
+                   hasSummaryText(atPath: summaryPath) {
                     count += 1
                 }
             }

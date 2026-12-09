@@ -22,6 +22,7 @@ public struct RecordingItem: Sendable {
 
     public var processingTerminal: RecordingMetadata.ProcessingStatus.Terminal?
     public var processingReason: String?
+    public var autoSummary = true
 
     // MARK: - Derived paths
 
@@ -113,6 +114,7 @@ public struct RecordingItem: Sendable {
                 items[i].sourceAppBundleID = meta.sourceApp?.bundleID
                 items[i].processingTerminal = meta.processing?.terminal
                 items[i].processingReason = meta.processing?.lastReason
+                items[i].autoSummary = meta.autoSummary
             }
         }
         items.sort { ($0.timestamp, $0.timestampString) > ($1.timestamp, $1.timestampString) }

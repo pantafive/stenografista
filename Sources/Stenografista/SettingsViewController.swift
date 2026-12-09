@@ -49,6 +49,8 @@ public final class SettingsViewController: NSObject {
     private var systemAudioTestInFlight = false
     private var sttModelPopup: NSPopUpButton?
     private var sttLanguagePopup: NSPopUpButton?
+    private var preciseWordTimingSwitch: NSSwitch?
+    private var summaryEnabledSwitch: NSSwitch?
     private var summaryCustomField: NSTextView?
     private var summaryModelPopup: NSPopUpButton?
     private var summaryLanguagePopup: NSPopUpButton?
@@ -182,18 +184,25 @@ public final class SettingsViewController: NSObject {
                                       target: self, action: #selector(selectSummaryModel(_:)))
         let summaryLanguage = Self.popup(SupportedLanguages.all.map { ($0.code == nil ? "Same as the call" : $0.name, $0.code) },
                                          target: self, action: #selector(selectSummaryLanguage(_:)))
+        let wordTiming = makeSwitch(#selector(togglePreciseWordTiming), "Precise word timing")
+        let summaries = makeSwitch(#selector(toggleSummaryEnabled), "Summaries")
         sttModelPopup = sttModel
         sttLanguagePopup = sttLanguage
+        preciseWordTimingSwitch = wordTiming
+        summaryEnabledSwitch = summaries
         summaryModelPopup = summaryModel
         summaryLanguagePopup = summaryLanguage
         return SettingsForm.stack([
             SettingsForm.section("Speech"),
             SettingsForm.group([
                 SettingsForm.row("Model", detail: "Downloaded once, then works offline.", control: sttModel).view,
-                SettingsForm.row("Language", detail: "Pick one for single-language calls.", control: sttLanguage).view
+                SettingsForm.row("Language", detail: "Pick one for single-language calls.", control: sttLanguage).view,
+                SettingsForm.row("Precise word timing", detail: "Uses Qwen3-ForcedAligner-0.6B (Alibaba). Whisper models only.",
+                                 control: wordTiming).view
             ]),
             SettingsForm.section("Summary"),
             SettingsForm.group([
+                SettingsForm.row("Summaries", control: summaries).view,
                 SettingsForm.row("Model", control: summaryModel).view,
                 SettingsForm.row("Language", control: summaryLanguage).view,
                 buildCustomPromptRow()
@@ -445,11 +454,15 @@ public final class SettingsViewController: NSObject {
         }
         selectPopupItem(sttModelPopup, matching: config.sttModel.rawValue)
         selectPopupItem(sttLanguagePopup, matching: config.sttLanguage)
+        preciseWordTimingSwitch?.state = config.preciseWordTiming ? .on : .off
+        updatePreciseWordTimingAvailability(for: config.sttModel)
         if let field = summaryCustomField, window?.firstResponder !== field {
             field.string = config.summaryPrompt == .custom ? (config.summaryCustomPrompt ?? "") : ""
         }
         selectPopupItem(summaryModelPopup, matching: config.summaryModel)
         selectPopupItem(summaryLanguagePopup, matching: config.summaryLanguage)
+        summaryEnabledSwitch?.state = config.summaryEnabled ? .on : .off
+        updateSummaryControls(enabled: config.summaryEnabled)
         reloadBrowserState()
     }
 
@@ -569,6 +582,31 @@ public final class SettingsViewController: NSObject {
         guard let rawValue = sender.selectedItem?.representedObject as? String,
               let model = STTModel(rawValue: rawValue) else { return }
         app?.setSTTModel(model)
+        updatePreciseWordTimingAvailability(for: model)
+    }
+
+    @objc private func togglePreciseWordTiming() {
+        app?.setPreciseWordTiming(preciseWordTimingSwitch?.state == .on)
+    }
+
+    private func updatePreciseWordTimingAvailability(for model: STTModel) {
+        preciseWordTimingSwitch?.isEnabled = model.prefersMergedAudio
+    }
+
+    @objc private func toggleSummaryEnabled() {
+        let enabled = summaryEnabledSwitch?.state == .on
+        app?.setSummaryEnabled(enabled)
+        updateSummaryControls(enabled: enabled)
+        RecordingContentCache.invalidate()
+    }
+
+    private func updateSummaryControls(enabled: Bool) {
+        summaryModelPopup?.isEnabled = enabled
+        summaryLanguagePopup?.isEnabled = enabled
+        summaryCustomField?.isEditable = enabled
+        summaryCustomField?.isSelectable = enabled
+        summaryCustomField?.textColor = enabled ? .textColor : .disabledControlTextColor
+        summaryCustomField?.enclosingScrollView?.alphaValue = enabled ? 1 : 0.5
     }
 
     @objc private func selectSTTLanguage(_ sender: NSPopUpButton) {

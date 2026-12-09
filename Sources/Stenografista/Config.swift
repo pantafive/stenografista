@@ -59,6 +59,7 @@ public struct Config {
     public var transcriptionEnabled: Bool
     public var sttModel: STTModel
     public var sttLanguage: String?
+    public var preciseWordTiming: Bool
     public var summaryEnabled: Bool
     public var summaryPrompt: SummaryPrompt
     public var summaryCustomPrompt: String?
@@ -92,6 +93,7 @@ public struct Config {
         transcriptionEnabled: Bool = true,
         sttModel: STTModel = .whisperSmall,
         sttLanguage: String? = nil,
+        preciseWordTiming: Bool = false,
         summaryEnabled: Bool = true,
         summaryPrompt: SummaryPrompt = .meetingSummary,
         summaryCustomPrompt: String? = nil,
@@ -114,6 +116,7 @@ public struct Config {
         self.transcriptionEnabled = transcriptionEnabled
         self.sttModel = sttModel
         self.sttLanguage = sttLanguage
+        self.preciseWordTiming = preciseWordTiming
         self.summaryEnabled = summaryEnabled
         self.summaryPrompt = summaryPrompt
         self.summaryCustomPrompt = summaryCustomPrompt
