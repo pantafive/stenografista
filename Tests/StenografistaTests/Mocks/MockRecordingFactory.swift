@@ -23,9 +23,15 @@ final class MockSession: AudioCaptureDelegate, SessionLifecycle {
     }
 
     var mergeCallCount = 0
+    var holdsMerge = false
+    var heldMerge: ((String?) -> Void)?
     func merge(completion: @escaping (String?) -> Void) {
         mergeCallCount += 1
-        completion(nil)
+        if holdsMerge {
+            heldMerge = completion
+        } else {
+            completion(nil)
+        }
     }
 }
 

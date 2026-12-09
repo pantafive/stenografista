@@ -300,8 +300,7 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func checkForUpdates() {
-        guard let updater = app.autoUpdater else { return }
-        _ = updater.checkForUpdatesTarget.perform(updater.checkForUpdatesAction, with: nil)
+        app.autoUpdater?.triggerUpdateCheck()
     }
 
     @objc private func focusSearchField() {
@@ -669,6 +668,17 @@ public final class StatusBarController: NSObject {
     }
 
     public var isQuitting: Bool { quitInProgress }
+
+    public func quitToInstallUpdate() {
+        guard !quitInProgress else { return }
+        quitInProgress = true
+        recordingManagerWindow?.pausePlayback()
+        app.stop(waitForTranscription: false) {
+            DispatchQueue.main.async {
+                NSApplication.shared.terminate(nil)
+            }
+        }
+    }
 
     private func quitQuestion(_ s: AppState?) -> (title: String, text: String, confirm: String)? {
         guard let s else { return nil }

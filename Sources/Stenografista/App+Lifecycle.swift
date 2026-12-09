@@ -26,6 +26,8 @@ extension App {
             let s = self._state
             return s == .idle
         }
+        updater.isRecording = { [weak self] in self?.isRecordingInProgress ?? false }
+        updater.stopRecording = { [weak self] in self?.stopRecording() }
         self.autoUpdater = updater
         updater.startUpdater()
 

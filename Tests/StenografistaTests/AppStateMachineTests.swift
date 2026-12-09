@@ -635,3 +635,29 @@ private func awaitState(_ app: App, _ expected: App.State, timeout: TimeInterval
     try await awaitState(app, .recording)
     #expect(factory.lastSession?.onFarEndSilence != nil)
 }
+
+@Test(.timeLimit(.minutes(1))) func recordingStaysInProgressUntilItsFilesAreSaved() async throws {
+    let monitor = MockMicMonitor()
+    let factory = MockRecordingFactory()
+    let app = App(config: makeConfig(), micMonitor: monitor, factory: factory)
+
+    try app.start()
+    monitor.simulateActivation()
+    try await awaitState(app, .pendingConsent)
+    app.approveRecording()
+    try await awaitState(app, .recording)
+    #expect(app.isRecordingInProgress)
+
+    let session = try #require(factory.lastSession)
+    session.holdsMerge = true
+    app.stopRecording()
+    try await awaitState(app, .idle)
+    #expect(app.isRecordingInProgress)
+
+    session.heldMerge?(nil)
+    let deadline = Date().addingTimeInterval(2)
+    while app.isRecordingInProgress, Date() < deadline {
+        try await Task.sleep(nanoseconds: 10_000_000)
+    }
+    #expect(!app.isRecordingInProgress)
+}

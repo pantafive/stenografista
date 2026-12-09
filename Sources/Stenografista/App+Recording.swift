@@ -266,12 +266,14 @@ extension App {
         }
 
         if let session = sessionToStop {
+            _recordingsBeingSaved += 1
             session.stop {
                 session.merge { [weak self] mergedPath in
-                    guard let self, let micPath, mergedPath != nil else { return }
-                    let mp = Transcriber.mergedPath(fromMicPath: micPath)
+                    guard let self else { return }
                     self.queue.async {
-                        self.pipeline?.transcribe(mergedPath: mp)
+                        self._recordingsBeingSaved -= 1
+                        guard let micPath, mergedPath != nil else { return }
+                        self.pipeline?.transcribe(mergedPath: Transcriber.mergedPath(fromMicPath: micPath))
                     }
                 }
             }
