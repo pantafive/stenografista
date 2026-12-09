@@ -19,6 +19,7 @@ final class MicMonitor: MicMonitoring {
     private var isPolling = false
     private var pollInProgress = false
     private var callAppBundleIDs: Set<String> = []
+    private var callFamilies: [String] = []
     private var micReleasedAt: Date?
     private var callAudioHeardAt: () -> Date? = { nil }
 
@@ -70,12 +71,13 @@ final class MicMonitor: MicMonitoring {
 
     // MARK: - Deactivation Polling
 
-    func startDeactivationPolling(callAudioHeardAt: @escaping () -> Date?) {
+    func startDeactivationPolling(callFamilies: [String], callAudioHeardAt: @escaping () -> Date?) {
         queue.async { [weak self] in
             guard let self, self.isMonitoring else { return }
 
             self.stopDeactivationPollingInternal()
             self.callAppBundleIDs = []
+            self.callFamilies = callFamilies
             self.micReleasedAt = nil
             self.callAudioHeardAt = callAudioHeardAt
 
@@ -109,7 +111,7 @@ final class MicMonitor: MicMonitoring {
         pollInProgress = true
         isPolling = true
 
-        let externalApps = AudioProcessQuery.appsUsingMicInput(verbose: false)
+        let externalApps = CallApps.holding(AudioProcessQuery.appsUsingMicInput(verbose: false), families: callFamilies)
         let anyExternalActive = !externalApps.isEmpty
         callAppBundleIDs.formUnion(externalApps.map(\.bundleID))
         delegate?.micMonitorDidPoll(callApps: callAppBundleIDs)
@@ -129,7 +131,7 @@ final class MicMonitor: MicMonitoring {
             isPolling = false
             pollInProgress = false
             stopDeactivationPollingInternal()
-            log("Polling detected deactivation — no external app using mic")
+            log("Polling detected deactivation — no call app using mic")
             delegate?.micMonitorDidDetectDeactivation()
         } else {
             isPolling = false

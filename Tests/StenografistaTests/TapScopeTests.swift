@@ -105,6 +105,7 @@ private let chromeCall = [
         config: Config(transcriptionEnabled: false, summaryEnabled: false, consentTimeoutSeconds: 60),
         micMonitor: monitor, factory: factory
     )
+    app.externalAppsUsingMic = { [] }
     try app.start()
     monitor.simulateActivation()
     let deadline = Date().addingTimeInterval(2)

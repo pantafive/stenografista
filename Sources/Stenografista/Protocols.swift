@@ -233,6 +233,6 @@ public protocol MicMonitoring {
     func startMonitoring() throws
 
     func stopMonitoring()
-    func startDeactivationPolling(callAudioHeardAt: @escaping () -> Date?)
+    func startDeactivationPolling(callFamilies: [String], callAudioHeardAt: @escaping () -> Date?)
     func stopDeactivationPolling()
 }

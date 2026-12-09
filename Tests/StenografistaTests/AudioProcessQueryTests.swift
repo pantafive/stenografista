@@ -24,3 +24,11 @@ import Testing
     ]
     #expect(AudioProcessQuery.excludingMicMonitors(apps).count == 2)
 }
+
+@Test func excludingMicMonitorsDropsSpeechDaemonThatFollowsOtherMicUsers() {
+    let apps = [
+        TriggeringApp(bundleID: "com.apple.CoreSpeech", name: "com.apple.CoreSpeech"),
+        TriggeringApp(bundleID: "com.tinyspeck.slackmacgap.helper", name: "com.tinyspeck.slackmacgap.helper")
+    ]
+    #expect(AudioProcessQuery.excludingMicMonitors(apps).map(\.bundleID) == ["com.tinyspeck.slackmacgap.helper"])
+}

@@ -30,6 +30,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var currentSystemPath: String?
 
     var pendingTriggeringApp: TriggeringApp?
+    var callFamilies: [String] = []
     var pipeline: PostRecordingPipelining?
     var audioCaptureDisabled = false
     var suppressRecording = false
