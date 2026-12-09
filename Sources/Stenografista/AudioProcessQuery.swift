@@ -2,7 +2,7 @@ import AppKit
 import CoreAudio
 
 public enum AudioProcessQuery {
-    static let micMonitorExclusions: Set<String> = ["dev.pantafive.fader"]
+    static let micMonitorExclusions: Set<String> = ["dev.pantafive.fader", "com.apple.CoreSpeech"]
 
     static func appName(bundleID: String) -> String {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.localizedName ?? bundleID
@@ -63,7 +63,7 @@ public enum AudioProcessQuery {
         let filtered = excludingMicMonitors(results)
         if verbose {
             for app in results where !filtered.contains(where: { $0.bundleID == app.bundleID }) {
-                Log.info("Ignoring always-on mic monitor: \(app.name) (\(app.bundleID))", tag: "AudioProcessQuery")
+                Log.info("Ignoring mic user that never holds a call: \(app.name) (\(app.bundleID))", tag: "AudioProcessQuery")
             }
         }
         return filtered

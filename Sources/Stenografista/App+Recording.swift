@@ -96,9 +96,9 @@ extension App {
             self._isHoldingAfterMicRelease = false
 
             if self._state == .stopping {
-                let externalApps = self.externalAppsUsingMic()
+                let externalApps = CallApps.holding(self.externalAppsUsingMic(), families: self.callFamilies)
                 if externalApps.isEmpty {
-                    self.log("Ignoring mic activation during grace period — no external app using mic (self-triggered by MicRecorder)")
+                    self.log("Ignoring mic activation during grace period — no call app using mic")
                     self.noteDecision(AutoRecordDecision.graceActivityIgnored)
                     self.notifyStateChange()
                     return
@@ -186,13 +186,17 @@ extension App {
             }
             try? RecordingMetadataStore.save(metadata, to: metaPath)
 
+            callFamilies = autoStop
+                ? CallApps.families(
+                    triggering: triggeringApp, holders: externalAppsUsingMic(), excluding: blacklist.blacklistedBundleIDs
+                )
+                : []
+
             if !audioCaptureDisabled {
                 var capture = factory.makeAudioCapture(config: _config)
                 capture.delegate = result.session
                 capture.excludedBundleIDs = blacklist.blacklistedBundleIDs
-                capture.callAppFamilies = triggeringApp.map {
-                    TapScope.families(of: [$0.bundleID], excluding: blacklist.blacklistedBundleIDs)
-                } ?? []
+                capture.callAppFamilies = callFamilies
                 self.audioCapture = capture
 
                 Task { [weak self] in
@@ -225,8 +229,8 @@ extension App {
 
             if autoStop {
                 let session = result.session
-                micMonitor.startDeactivationPolling { session.systemSoundHeardAt }
-                log("Recording started")
+                micMonitor.startDeactivationPolling(callFamilies: callFamilies) { session.systemSoundHeardAt }
+                log("Recording started, stops when \(callFamilies.isEmpty ? "every app" : callFamilies.joined(separator: ", ")) releases the mic")
             } else {
                 log("Recording started (manual, no mic user — stops only on user action)")
             }
