@@ -93,7 +93,7 @@ import Testing
     let state = try #require(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
     #expect(state["type"] as? String == "app")
     #expect(server.isConnected)
-    #expect(server.connectedBrowsers == ["firefox"])
+    #expect(server.connectedExtensions == ["firefox": "0.2.0"])
     #expect(BrowserBridge.writeAll(fd, try #require(BrowserBridge.line(status))))
     for _ in 0..<50 where server.store.lastContact == nil { usleep(20_000) }
     #expect(server.store.lastContact?.service == "meet")
@@ -102,21 +102,27 @@ import Testing
     #expect(!server.isConnected)
 }
 
-@Test func extensionHintShowsOnlyForBrowserCallsUntilSeenOrDismissed() throws {
+@Test func extensionHintOffersTheCallBrowserUntilItsExtensionIsSeenOrDismissed() throws {
     let suite = "extension-offer-\(UUID().uuidString)"
     let defaults = try #require(UserDefaults(suiteName: suite))
     defer { defaults.removePersistentDomain(forName: suite) }
-    let browser: (String) -> Bool = { $0 == "org.mozilla.firefox" }
-    let offer = { (app: String?, fromCall: Bool) in
-        BrowserExtensionOffer.shouldOfferHint(sourceBundleID: app, speakersFromCall: fromCall, defaults: defaults, isBrowser: browser)
+    let family: (String) -> BrowserExtensionOffer.Browser? = { id in
+        id == "org.mozilla.firefox" ? .firefox : BrowserBridge.isChromium(bundleID: id) ? .chrome : nil
     }
-    #expect(offer("org.mozilla.firefox", false))
-    #expect(!offer("us.zoom.xos", false))
-    #expect(!offer(nil, false))
-    #expect(!offer("org.mozilla.firefox", true))
+    let offer = { (app: String?, fromCall: Bool) in
+        BrowserExtensionOffer.hintBrowser(sourceBundleID: app, speakersFromCall: fromCall, defaults: defaults, family: family)
+    }
+    #expect(offer("org.mozilla.firefox", false) == .firefox)
+    #expect(offer("com.google.Chrome", false) == .chrome)
+    #expect(offer("us.zoom.xos", false) == nil)
+    #expect(offer(nil, false) == nil)
+    #expect(offer("org.mozilla.firefox", true) == nil)
+    defaults.set(true, forKey: "browserExtensionSeen")
+    #expect(offer("org.mozilla.firefox", false) == nil)
+    #expect(offer("com.microsoft.edgemac", false) == .chrome)
+    BrowserExtensionOffer.markSeen(.chrome, defaults: defaults)
+    #expect(offer("com.google.Chrome", false) == nil)
+    defaults.removePersistentDomain(forName: suite)
     BrowserExtensionOffer.dismissHint(defaults)
-    #expect(!offer("org.mozilla.firefox", false))
-    defaults.removeObject(forKey: "browserExtensionHintDismissed")
-    BrowserExtensionOffer.markSeen(defaults)
-    #expect(!offer("org.mozilla.firefox", false))
+    #expect(offer("com.google.Chrome", false) == nil)
 }

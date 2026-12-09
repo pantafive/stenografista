@@ -333,10 +333,10 @@ extension RecordingManagerWindow {
             }
         }
         if let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: path)),
-           let browser = meta.sourceApp?.bundleID,
-           BrowserExtensionOffer.shouldOfferHint(sourceBundleID: browser, speakersFromCall: meta.speakersFromCall) {
+           let bundleID = meta.sourceApp?.bundleID,
+           let browser = BrowserExtensionOffer.hintBrowser(sourceBundleID: bundleID, speakersFromCall: meta.speakersFromCall) {
             if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(14, after: last) }
-            addSidebarRow(makeExtensionHintRow(browserBundleID: browser), to: stack)
+            addSidebarRow(makeExtensionHintRow(browserBundleID: bundleID, browser: browser), to: stack)
         }
         if model.groups.isEmpty {
             let empty = NSTextField(wrappingLabelWithString: "No speakers yet.")

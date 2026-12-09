@@ -6,13 +6,20 @@ public enum BrowserBridge {
     public static let hostName = "com.stenografista.speakers"
     public static let firefoxExtensionID = "speakers@stenografista.com"
     public static let chromeExtensionIDs = ["pjpppaamamnpllpjlnligfhakaicdbnh"]
-    static let chromiumProfileRoots = [
-        "Google/Chrome", "Google/Chrome Beta", "Google/Chrome Dev", "Google/Chrome Canary", "Chromium",
-        "BraveSoftware/Brave-Browser", "Microsoft Edge", "Vivaldi", "Arc/User Data"
+    static let chromiumBrowsers: [(bundleID: String, profileRoot: String)] = [
+        ("com.google.Chrome", "Google/Chrome"), ("com.google.Chrome.beta", "Google/Chrome Beta"),
+        ("com.google.Chrome.dev", "Google/Chrome Dev"), ("com.google.Chrome.canary", "Google/Chrome Canary"),
+        ("org.chromium.Chromium", "Chromium"), ("com.brave.Browser", "BraveSoftware/Brave-Browser"),
+        ("com.microsoft.edgemac", "Microsoft Edge"), ("com.vivaldi.Vivaldi", "Vivaldi"),
+        ("company.thebrowser.Browser", "Arc/User Data")
     ]
     public static let socketPath = NSHomeDirectory() + "/Library/Application Support/Stenografista/browser-bridge.sock"
     public static let helperName = "stenografista-browser-host"
     public static let maxFrameBytes = 64 << 20
+
+    public static func isChromium(bundleID: String) -> Bool {
+        chromiumBrowsers.contains { $0.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame }
+    }
 
     public static func isHostInvocation(_ args: [String]) -> Bool {
         guard args.count >= 2 else { return false }
@@ -181,7 +188,7 @@ public enum BrowserBridge {
         let support = home + "/Library/Application Support/"
         let file = "/NativeMessagingHosts/\(hostName).json"
         let firefox = support + "Mozilla" + file
-        let chromium = chromiumProfileRoots.map { support + $0 }.filter { FileManager.default.fileExists(atPath: $0) }
+        let chromium = chromiumBrowsers.map { support + $0.profileRoot }.filter { FileManager.default.fileExists(atPath: $0) }
         var failures: [Error] = []
         func attempt(_ action: () throws -> Void) {
             do { try action() } catch { failures.append(error) }

@@ -233,8 +233,11 @@ extension App {
         } catch {
             Log.info("Browser bridge manifest not written: \(error)", tag: "CallIdentity")
         }
-        browserBridge.onConnectionChange = { connected in
-            if connected { BrowserExtensionOffer.markSeen() }
+        let bridge = browserBridge
+        browserBridge.onConnectionChange = { _ in
+            for name in bridge.connectedExtensions.keys {
+                if let browser = BrowserExtensionOffer.Browser(rawValue: name) { BrowserExtensionOffer.markSeen(browser) }
+            }
             DispatchQueue.main.async { NotificationCenter.default.post(name: BrowserExtensionOffer.changed, object: nil) }
         }
         browserBridge.start()
