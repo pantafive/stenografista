@@ -73,7 +73,7 @@ extension RecordingManagerWindow {
 
     // MARK: - Browser extension
 
-    func makeExtensionHintRow(browserBundleID: String) -> NSView {
+    func makeExtensionHintRow(browserBundleID: String, browser: BrowserExtensionOffer.Browser) -> NSView {
         let title = NSTextField(labelWithString: "Names from browser calls")
         title.font = .systemFont(ofSize: 12, weight: .semibold)
         let close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Don\u{2019}t Show Again")
@@ -83,7 +83,7 @@ extension RecordingManagerWindow {
         close.toolTip = "Don\u{2019}t Show Again"
         let header = NSStackView(views: [title, NSView(), close])
         header.orientation = .horizontal
-        let text = NSTextField(wrappingLabelWithString: "This call ran in a browser. With the Stenografista extension for Firefox, "
+        let text = NSTextField(wrappingLabelWithString: "This call ran in a browser. With the Stenografista extension for \(browser.name), "
             + "the next call shows each participant\u{2019}s name here instead of Voice 1.")
         text.font = .systemFont(ofSize: 12)
         text.textColor = .secondaryLabelColor

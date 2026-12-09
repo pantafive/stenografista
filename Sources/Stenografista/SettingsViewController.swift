@@ -56,8 +56,7 @@ public final class SettingsViewController: NSObject {
     private var excludedAppsHeight: NSLayoutConstraint?
     private var removeExcludedButton: NSButton?
     private var mcpServerSwitch: NSSwitch?
-    private var firefoxDetail: NSTextField?
-    private var firefoxButton: NSButton?
+    private var browserRows: [(browser: BrowserExtensionOffer.Browser, detail: NSTextField, button: NSButton)] = []
     private var agentSwitches: [(agent: AgentRegistrar.Agent, toggle: NSSwitch, detail: NSTextField)] = []
 
     private let agentRegistrar: AgentRegistrar
@@ -328,10 +327,12 @@ public final class SettingsViewController: NSObject {
     // MARK: - Browser
 
     private func buildBrowserView() -> NSView {
-        let button = NSButton(title: "Get Extension\u{2026}", target: self, action: #selector(openExtensionPage))
-        firefoxButton = button
-        let firefox = SettingsForm.row("Firefox", detail: " ", control: button)
-        firefoxDetail = firefox.detail
+        let rows = BrowserExtensionOffer.Browser.allCases.map { browser in
+            let button = NSButton(title: "Get Extension\u{2026}", target: self, action: #selector(openExtensionPage))
+            let row = SettingsForm.row(browser.name, detail: " ", control: button)
+            browserRows.append((browser, row.detail, button))
+            return row.view
+        }
         let intro = SettingsForm.row(
             "Names from browser calls",
             detail: "In Google Meet and Jitsi Meet, the Stenografista extension tells the app who speaks and what "
@@ -345,7 +346,7 @@ public final class SettingsViewController: NSObject {
             control: NSView()
         )
         return SettingsForm.stack([
-            SettingsForm.group([intro.view, firefox.view, SettingsForm.row("Chrome", detail: "Later", control: NSView()).view]),
+            SettingsForm.group([intro.view] + rows),
             SettingsForm.note("Names and speaking times go only to this app. The extension sends nothing online."),
             SettingsForm.section("Without the extension"),
             SettingsForm.group([voices.view])
@@ -353,15 +354,17 @@ public final class SettingsViewController: NSObject {
     }
 
     private func reloadBrowserState() {
-        let connected = app?.browserBridge.isConnected ?? false
-        let seen = BrowserExtensionOffer.wasSeen()
-        if connected {
-            firefoxDetail?.stringValue = app?.browserBridge.extensionVersion.map { "Connected \u{00B7} version \($0)" } ?? "Connected"
-        } else {
-            firefoxDetail?.stringValue = seen ? "Installed, not connected now" : "Not installed"
+        let connected = app?.browserBridge.connectedExtensions ?? [:]
+        for row in browserRows {
+            let seen = BrowserExtensionOffer.wasSeen(row.browser)
+            if let version = connected[row.browser.rawValue] {
+                row.detail.stringValue = version.isEmpty ? "Connected" : "Connected \u{00B7} version \(version)"
+            } else {
+                row.detail.stringValue = seen ? "Installed, not connected now" : "Not installed"
+            }
+            row.button.title = seen ? "Open Page" : "Get Extension\u{2026}"
+            row.button.bezelColor = seen ? nil : BrandColors.accent
         }
-        firefoxButton?.title = seen ? "Open Page" : "Get Extension\u{2026}"
-        firefoxButton?.bezelColor = seen ? nil : BrandColors.accent
     }
 
     @objc private func browserExtensionChanged() {

@@ -25,16 +25,16 @@ public final class BrowserBridgeServer: @unchecked Sendable {
         return peers.values.contains { $0["type"] as? String == "hello" }
     }
 
-    public var extensionVersion: String? {
+    public var connectedExtensions: [String: String] {
         lock.lock()
         defer { lock.unlock() }
-        return peers.values.compactMap { $0["extensionVersion"] as? String }.max()
-    }
-
-    public var connectedBrowsers: [String] {
-        lock.lock()
-        defer { lock.unlock() }
-        return peers.values.compactMap { $0["browser"] as? String }.sorted()
+        var versions: [String: String] = [:]
+        for peer in peers.values {
+            guard let browser = peer["browser"] as? String else { continue }
+            let version = peer["extensionVersion"] as? String ?? ""
+            versions[browser] = max(versions[browser] ?? "", version)
+        }
+        return versions
     }
 
     @discardableResult
