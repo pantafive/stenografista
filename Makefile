@@ -204,8 +204,8 @@ install: sign
 	@echo "Installing app bundle to /Applications..."
 	@launchctl bootout gui/$$(id -u) $(LAUNCH_AGENT_DIR)/$(BUNDLE_ID).plist 2>/dev/null || true
 	@rm -f $(LAUNCH_AGENT_DIR)/$(BUNDLE_ID).plist
-	@pkill -f 'Stenografista.app/Contents/MacOS' 2>/dev/null || true
-	@while pgrep -qf 'Stenografista.app/Contents/MacOS' 2>/dev/null; do sleep 0.2; done
+	@pkill -f '$(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME)( |$$)' 2>/dev/null || true
+	@while pgrep -qf '$(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME)( |$$)' 2>/dev/null; do sleep 0.2; done
 	rm -rf /Applications/$(APP_BUNDLE)
 	cp -R $(APP_BUNDLE) /Applications/$(APP_BUNDLE)
 	@echo "Installed: /Applications/$(APP_BUNDLE)"
