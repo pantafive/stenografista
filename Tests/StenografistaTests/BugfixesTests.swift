@@ -92,10 +92,38 @@ import Testing
     #expect(eightB >= 3_500_000_000)
 }
 
+@Test func bug_memoryAdmission_requiresNormalPressureAndEnoughBytes() {
+    let need: UInt64 = 4_750_000_000
+    #expect(MemoryPressureGuard.admits(pressure: .normal, availableBytes: need, requiredBytes: need))
+    #expect(MemoryPressureGuard.admits(pressure: nil, availableBytes: need + 1, requiredBytes: need))
+    #expect(!MemoryPressureGuard.admits(pressure: .normal, availableBytes: need - 1, requiredBytes: need))
+    #expect(!MemoryPressureGuard.admits(pressure: .warn, availableBytes: 2 * need, requiredBytes: need))
+    #expect(!MemoryPressureGuard.admits(pressure: .critical, availableBytes: 2 * need, requiredBytes: need))
+}
+
+@Test func bug_memoryPoll_resumesOnlyRecordingsWhoseRequirementFits() {
+    let deferred: [String: UInt64] = [
+        "transcribe.m4a": MemoryPressureGuard.transcriptionMinimumBytes,
+        "summarize-8b.m4a": MemoryPressureGuard.summarizationMinimumBytes(forModel: "mlx-community/Qwen3-8B-4bit-AWQ")
+    ]
+    #expect(PostRecordingPipeline.resumablePaths(deferred, pressure: .normal, availableBytes: 3_000_000_000)
+        == ["transcribe.m4a"])
+    #expect(PostRecordingPipeline.resumablePaths(deferred, pressure: .normal, availableBytes: 5_000_000_000)
+        == ["transcribe.m4a", "summarize-8b.m4a"])
+    #expect(PostRecordingPipeline.resumablePaths(deferred, pressure: .warn, availableBytes: 5_000_000_000).isEmpty)
+}
+
 @Test func bug_paramBillions_parsesAWQid() {
     #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/Qwen3-8B-4bit-AWQ") == 8)
     #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/Qwen3-4B-Instruct-2507-4bit") == 4)
     #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/Qwen3-14B-4bit") == 14)
+}
+
+@Test func bug_paramBillions_parsesLowercaseSizeButNotBitWidth() {
+    #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/gemma-3-text-4b-it-4bit") == 4)
+    #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/gemma-3-text-12b-it-4bit") == 12)
+    #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/some-model-4bit") == nil)
+    #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/model-7b") == 7)
 }
 
 @Test func bug_mlxMinMemory_reconciledWithGuard() {
@@ -125,6 +153,7 @@ import Testing
     let breakdown = MemoryPressureGuard.memoryBreakdown()
     #expect(breakdown.contains("avail="))
     #expect(breakdown.contains("inactive="))
+    #expect(breakdown.contains("fileBacked="))
     #expect(breakdown.contains("total="))
 }
 
