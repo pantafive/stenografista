@@ -3,22 +3,30 @@ import Sparkle
 import UserNotifications
 
 public final class AutoUpdater: NSObject, SPUUpdaterDelegate, UNUserNotificationCenterDelegate {
-    private var _updaterController: SPUStandardUpdaterController?
-    private var updaterController: SPUStandardUpdaterController {
-        if let existing = _updaterController { return existing }
-        let controller = SPUStandardUpdaterController(
-            startingUpdater: false,
-            updaterDelegate: self,
-            userDriverDelegate: nil
-        )
-        _updaterController = controller
-        return controller
-    }
+    private lazy var userDriver = OneClickUserDriver(hostBundle: .main)
+    private lazy var updater = SPUUpdater(
+        hostBundle: .main,
+        applicationBundle: .main,
+        userDriver: userDriver,
+        delegate: self
+    )
 
     private static let notifiedVersionKey = "SULastNotifiedVersion"
     private static let notificationCategory = "UPDATE_AVAILABLE"
 
     public var isIdle: () -> Bool = { true }
+
+    public var isRecording: () -> Bool {
+        get { userDriver.isRecording }
+        set { userDriver.isRecording = newValue }
+    }
+
+    public var stopRecording: (() -> Void)? {
+        get { userDriver.stopRecording }
+        set { userDriver.stopRecording = newValue }
+    }
+
+    public private(set) var isRelaunchingToInstall = false
 
     public var onUpdateFound: ((String) -> Void)?
 
@@ -39,28 +47,33 @@ public final class AutoUpdater: NSObject, SPUUpdaterDelegate, UNUserNotification
 
     public func startUpdater() {
         do {
-            try updaterController.updater.start()
-            Log.info("Sparkle updater started (feed: \(updaterController.updater.feedURL?.absoluteString ?? "nil"))", tag: "AutoUpdater")
+            try updater.start()
+            Log.info("Sparkle updater started (feed: \(updater.feedURL?.absoluteString ?? "nil"))", tag: "AutoUpdater")
         } catch {
             Log.info("Sparkle updater failed to start: \(error.localizedDescription)", tag: "AutoUpdater")
         }
     }
 
-    public var checkForUpdatesTarget: AnyObject { updaterController }
+    public var canCheck: Bool { updater.canCheckForUpdates }
 
-    public var checkForUpdatesAction: Selector { #selector(SPUStandardUpdaterController.checkForUpdates(_:)) }
-
-    public var canCheck: Bool { updaterController.updater.canCheckForUpdates }
-
-    public var isUpdating: Bool { updaterController.updater.sessionInProgress }
+    public var isUpdating: Bool { updater.sessionInProgress }
 
     public var automaticallyChecksForUpdates: Bool {
-        get { updaterController.updater.automaticallyChecksForUpdates }
-        set { updaterController.updater.automaticallyChecksForUpdates = newValue }
+        get { updater.automaticallyChecksForUpdates }
+        set { updater.automaticallyChecksForUpdates = newValue }
     }
 
     public func triggerUpdateCheck() {
-        updaterController.checkForUpdates(nil)
+        updater.checkForUpdates()
+    }
+
+    private func installUpdate() {
+        guard updater.canCheckForUpdates else {
+            triggerUpdateCheck()
+            return
+        }
+        userDriver.acceptsNextUpdate = true
+        updater.checkForUpdates()
     }
 
     // MARK: - Sparkle Window Management
@@ -150,11 +163,14 @@ public final class AutoUpdater: NSObject, SPUUpdaterDelegate, UNUserNotification
         let request = response.notification.request
         let isUpdateNotification = request.content.categoryIdentifier == Self.notificationCategory
             || request.identifier.hasPrefix("update-")
-        if isUpdateNotification,
-           response.actionIdentifier == "INSTALL"
-           || response.actionIdentifier == UNNotificationDefaultActionIdentifier {
-            DispatchQueue.main.async { [weak self] in
-                self?.triggerUpdateCheck()
+        if isUpdateNotification {
+            switch response.actionIdentifier {
+            case "INSTALL":
+                DispatchQueue.main.async { [weak self] in self?.installUpdate() }
+            case UNNotificationDefaultActionIdentifier:
+                DispatchQueue.main.async { [weak self] in self?.triggerUpdateCheck() }
+            default:
+                break
             }
         }
         completionHandler()
@@ -183,5 +199,13 @@ public final class AutoUpdater: NSObject, SPUUpdaterDelegate, UNUserNotification
         Log.info("Update available: v\(version)", tag: "AutoUpdater")
         onUpdateFound?(version)
         notifyNewVersion(version)
+    }
+
+    public func updaterWillRelaunchApplication(_: SPUUpdater) {
+        isRelaunchingToInstall = true
+    }
+
+    public func updater(_: SPUUpdater, didAbortWithError _: Error) {
+        isRelaunchingToInstall = false
     }
 }

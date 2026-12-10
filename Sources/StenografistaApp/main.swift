@@ -305,8 +305,9 @@ class AppTerminationDelegate: NSObject, NSApplicationDelegate {
             return .terminateNow
         }
 
-        if app.autoUpdater?.isUpdating == true {
-            return .terminateNow
+        if app.autoUpdater?.isRelaunchingToInstall == true {
+            DispatchQueue.main.async { statusBarController.quitToInstallUpdate() }
+            return .terminateCancel
         }
 
         DispatchQueue.main.async { statusBarController.requestQuit() }

@@ -41,6 +41,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var confirmationTimeoutWorkItem: DispatchWorkItem?
     var _consentTimeout: TimeInterval { _config.consentTimeoutSeconds }
     var _recordingConfirmed = false
+    var _recordingsBeingSaved = 0
 
     public let errorReporter: ErrorReporting
     public let blacklist = AppBlacklist()
@@ -62,6 +63,9 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
 
     public var config: Config { _cachedConfig }
     public var state: State { queue.sync { _state } }
+    public var isRecordingInProgress: Bool {
+        queue.sync { _state == .recording || _state == .stopping || _recordingsBeingSaved > 0 }
+    }
     public var isCallActive: Bool { queue.sync { _state == .recording || _state == .stopping || _isMicActive } }
     public var isMonitoring: Bool { queue.sync { _isMonitoring } }
     public var recordingConfirmed: Bool { queue.sync { _recordingConfirmed } }
