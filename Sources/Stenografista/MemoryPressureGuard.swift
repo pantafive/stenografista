@@ -25,7 +25,9 @@ public enum MemoryPressureGuard {
             guard chars[i].isNumber else { i += 1; continue }
             var j = i
             while j < chars.count, chars[j].isNumber || chars[j] == "." { j += 1 }
-            if j < chars.count, chars[j] == "B" { return Double(String(chars[i..<j])) }
+            if j < chars.count, chars[j] == "B" || chars[j] == "b", j + 1 == chars.count || !chars[j + 1].isLetter {
+                return Double(String(chars[i..<j]))
+            }
             i = j
         }
         return nil
@@ -51,29 +53,29 @@ public enum MemoryPressureGuard {
         return PressureLevel(rawValue: level)
     }
 
-    public static func isSufficient(for label: String, minimumBytes: UInt64? = nil, quiet: Bool = false) -> Bool {
-        if let level = pressureLevel(), level != .normal {
-            if !quiet { logger.warning("VM pressure level \(level.rawValue) (not normal) — skipping \(label)") }
-            return false
-        }
+    static func admits(pressure: PressureLevel?, availableBytes: UInt64, requiredBytes: UInt64) -> Bool {
+        if let pressure, pressure != .normal { return false }
+        return availableBytes >= requiredBytes
+    }
 
+    public static func isSufficient(for label: String, minimumBytes: UInt64? = nil, quiet: Bool = false) -> Bool {
+        let level = pressureLevel()
         let threshold = minimumBytes ?? self.minimumBytes
         let available = availableMemoryBytes()
-        guard available < UInt64.max else {
-            return true
-        }
-        if available < threshold {
-            if !quiet {
+        guard !admits(pressure: level, availableBytes: available, requiredBytes: threshold) else { return true }
+        if !quiet {
+            if let level, level != .normal {
+                logger.warning("VM pressure level \(level.rawValue) (not normal) — skipping \(label)")
+            } else {
                 let availableMB = available / 1_048_576
                 let thresholdMB = threshold / 1_048_576
                 logger.warning("Low memory: \(availableMB) MB available, threshold \(thresholdMB) MB — skipping \(label)")
             }
-            return false
         }
-        return true
+        return false
     }
 
-    private static func availableMemoryBytes() -> UInt64 {
+    static func availableMemoryBytes() -> UInt64 {
         var vmStats = vm_statistics64_data_t()
         var count = mach_msg_type_number_t(
             MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride
@@ -111,11 +113,12 @@ public enum MemoryPressureGuard {
         let free = mb(vmStats.free_count)
         let purgeable = mb(vmStats.purgeable_count)
         let inactive = mb(vmStats.inactive_count)
+        let fileBacked = mb(vmStats.external_page_count)
         var memsize: UInt64 = 0
         var memsizeLen = MemoryLayout<UInt64>.size
         sysctlbyname("hw.memsize", &memsize, &memsizeLen, nil, 0)
         let total = memsize / 1_048_576
         return "avail=\(free + purgeable)MB (free=\(free) purgeable=\(purgeable)) " +
-               "inactive=\(inactive)MB total=\(total)MB"
+               "inactive=\(inactive)MB fileBacked=\(fileBacked)MB total=\(total)MB"
     }
 }

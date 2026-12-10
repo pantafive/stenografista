@@ -83,7 +83,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
     private static let maxSummaryAttempts = 3
 
-    private var _memoryDeferredPaths: Set<String> = []
+    private var _memoryDeferredPaths: [String: UInt64] = [:]
     private var _readyPaths: Set<String> = []
     private var _transcriptionTrack: (track: Int, total: Int)?
     private var _pendingResummarize: [PendingResummarize] = []
@@ -148,7 +148,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                 currentMergedPath: _currentMergedPath,
                 retryCountdownText: _retryCountdownText,
                 memoryDeferredCount: _memoryDeferredPaths.count + _pendingResummarize.count,
-                memoryDeferredPaths: _memoryDeferredPaths,
+                memoryDeferredPaths: Set(_memoryDeferredPaths.keys),
                 failedPaths: Set(failedPaths.keys),
                 queuedResummarizePaths: _pendingResummarize.map(\.mergedPath),
                 queuedRetranscribePaths: Array(_pendingRetranscribe.keys),
@@ -196,7 +196,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             currentMergedPath: _currentMergedPath,
             retryCountdownText: _retryCountdownText,
             memoryDeferredCount: _memoryDeferredPaths.count + _pendingResummarize.count,
-            memoryDeferredPaths: _memoryDeferredPaths,
+            memoryDeferredPaths: Set(_memoryDeferredPaths.keys),
             failedPaths: Set(failedPaths.keys),
             queuedResummarizePaths: _pendingResummarize.map(\.mergedPath),
             queuedRetranscribePaths: Array(_pendingRetranscribe.keys),
@@ -310,7 +310,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                       "(\(MemoryPressureGuard.memoryBreakdown()); needs ~\(neededGB) GB for \(model))",
                       tag: "Pipeline", key: "defer:\(mergedPath)", minInterval: 300)
         _currentMergedPath = nil
-        _memoryDeferredPaths.insert(mergedPath)
+        _memoryDeferredPaths[mergedPath] = needed
         startMemoryPollIfNeeded()
         onError?("\(label.capitalized) Deferred",
                  "Not enough free memory (\(availMB) MB). " +
@@ -319,14 +319,32 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         return true
     }
 
+    static func resumablePaths(_ deferred: [String: UInt64], pressure: MemoryPressureGuard.PressureLevel?,
+                               availableBytes: UInt64) -> Set<String> {
+        Set(deferred.filter {
+            MemoryPressureGuard.admits(pressure: pressure, availableBytes: availableBytes, requiredBytes: $0.value)
+        }.keys)
+    }
+
+    private func smallestDeferredRequirement() -> UInt64 {
+        var requirements = Array(_memoryDeferredPaths.values)
+        if let next = _pendingResummarize.first {
+            requirements.append(MemoryPressureGuard.summarizationMinimumBytes(forModel: next.settings.model))
+        }
+        if !_pendingRetranscribe.isEmpty { requirements.append(MemoryPressureGuard.transcriptionMinimumBytes) }
+        return requirements.min() ?? MemoryPressureGuard.summarizationMinimumBytes
+    }
+
     private func checkMemoryAndRetryDeferred() {
         guard !_memoryDeferredPaths.isEmpty || !_pendingResummarize.isEmpty || !_pendingRetranscribe.isEmpty else {
             stopMemoryPoll()
             return
         }
 
-        guard MemoryPressureGuard.isSufficient(for: "deferred work retry",
-                                               minimumBytes: MemoryPressureGuard.summarizationMinimumBytes) else {
+        let pressure = MemoryPressureGuard.pressureLevel()
+        let available = MemoryPressureGuard.availableMemoryBytes()
+        guard MemoryPressureGuard.admits(pressure: pressure, availableBytes: available,
+                                         requiredBytes: smallestDeferredRequirement()) else {
             Log.throttled("Memory poll: still low (\(MemoryPressureGuard.memoryBreakdown())) — " +
                           "\(_memoryDeferredPaths.count) deferred, \(_pendingResummarize.count) queued — " +
                           "nothing can run until memory frees",
@@ -335,12 +353,15 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             return
         }
 
-        if !_memoryDeferredPaths.isEmpty {
-            let count = _memoryDeferredPaths.count
+        let resumable = Self.resumablePaths(_memoryDeferredPaths, pressure: pressure, availableBytes: available)
+        if !resumable.isEmpty {
+            let count = resumable.count
             let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
             log("Memory available (\(availMB) MB) — resuming \(count) deferred path(s)")
-            for path in _memoryDeferredPaths { failedPaths.removeValue(forKey: path) }
-            _memoryDeferredPaths.removeAll()
+            for path in resumable {
+                failedPaths.removeValue(forKey: path)
+                _memoryDeferredPaths.removeValue(forKey: path)
+            }
             onError?("Memory Available", "Resuming deferred pipeline work (\(count) recording\(count == 1 ? "" : "s")).")
             directoryWatcher?.triggerScan()
         }
@@ -389,7 +410,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
         let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
         log("Deferring transcription for \(mergedPath) — insufficient memory (\(availMB) MB available)")
-        _memoryDeferredPaths.insert(mergedPath)
+        _memoryDeferredPaths[mergedPath] = MemoryPressureGuard.transcriptionMinimumBytes
         startMemoryPollIfNeeded()
         onError?("Transcription Deferred",
                  "Not enough free memory (\(availMB) MB). Will retry automatically when memory is available.")
@@ -546,7 +567,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         let now = Date()
         let cooldown = failureCooldown
         failedPaths = failedPaths.filter { now.timeIntervalSince($0.value) < cooldown }
-        let excludePaths = Set(failedPaths.keys).union(_memoryDeferredPaths)
+        let excludePaths = Set(failedPaths.keys).union(_memoryDeferredPaths.keys)
             .union(_cancelledPaths).union(_terminalPaths)
             .union(_pendingRetranscribe.keys)
         let work = watcher.scanOnce(
