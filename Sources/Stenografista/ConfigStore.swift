@@ -60,12 +60,11 @@ public enum ConfigStore {
             config.summaryCustomPrompt = d.string(forKey: Key.summaryCustomPrompt)
         }
         if let model = d.string(forKey: Key.summaryModel) {
-            if Config.summaryModelChoices.contains(where: { $0.id == model }) {
-                config.summaryModel = model
-            } else {
-                Log.info("Migrating retired summaryModel '\(model)' → \(Config.defaultSummaryModel)", tag: "Config")
-                config.summaryModel = Config.defaultSummaryModel
-                d.set(Config.defaultSummaryModel, forKey: Key.summaryModel)
+            let offered = Config.offeredSummaryModel(for: model)
+            config.summaryModel = offered
+            if offered != model {
+                Log.info("Migrating retired summaryModel '\(model)' → \(offered)", tag: "Config")
+                d.set(offered, forKey: Key.summaryModel)
             }
         }
         if d.object(forKey: Key.summaryLanguage) != nil {

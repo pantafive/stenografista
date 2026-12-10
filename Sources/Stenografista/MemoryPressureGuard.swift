@@ -10,7 +10,16 @@ public enum MemoryPressureGuard {
 
     public static let summarizationMinimumBytes: UInt64 = 1_500_000_000
 
+    static let summaryModelMinimumBytes: [String: UInt64] = [
+        "mlx-community/gemma-4-e4b-it-4bit": 5_300_000_000,
+        "mlx-community/gemma-4-12B-it-4bit": 9_000_000_000
+    ]
+
     public static func summarizationMinimumBytes(forModel modelID: String) -> UInt64 {
+        max(sizeEstimateBytes(forModel: modelID), summaryModelMinimumBytes[modelID] ?? 0)
+    }
+
+    private static func sizeEstimateBytes(forModel modelID: String) -> UInt64 {
         guard let billions = paramBillions(in: modelID), billions > 4 else {
             return summarizationMinimumBytes
         }

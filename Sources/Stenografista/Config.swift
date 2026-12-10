@@ -73,13 +73,23 @@ public struct Config {
     public var preventSleepWhileProcessing: Bool
     public var workdirOverride: String?
 
-    public static let defaultSummaryModel = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+    public static let defaultSummaryModel = "mlx-community/gemma-4-e4b-it-4bit"
 
     public static let summaryModelChoices: [(name: String, id: String)] = [
-        ("Qwen3 4B Instruct (default, reliable)", "mlx-community/Qwen3-4B-Instruct-2507-4bit"),
-        ("Qwen3 8B AWQ (better, needs ~4GB free — unreliable on 16GB)", "mlx-community/Qwen3-8B-4bit-AWQ"),
-        ("Qwen3 14B (best, needs ~8GB free)", "mlx-community/Qwen3-14B-4bit")
+        ("Gemma 4 E4B (Google, default)", "mlx-community/gemma-4-e4b-it-4bit"),
+        ("Qwen3 8B (Alibaba, needs ~7GB free)", "mlx-community/Qwen3-8B-4bit-AWQ"),
+        ("Gemma 4 12B (Google, needs ~9GB free)", "mlx-community/gemma-4-12B-it-4bit")
     ]
+
+    static let retiredSummaryModelReplacements: [String: String] = [
+        "mlx-community/Qwen3-4B-Instruct-2507-4bit": "mlx-community/gemma-4-e4b-it-4bit",
+        "mlx-community/Qwen3-14B-4bit": "mlx-community/gemma-4-12B-it-4bit"
+    ]
+
+    public static func offeredSummaryModel(for modelID: String, fallback: String = defaultSummaryModel) -> String {
+        if summaryModelChoices.contains(where: { $0.id == modelID }) { return modelID }
+        return retiredSummaryModelReplacements[modelID] ?? fallback
+    }
 
     public init(
         outputDirectory: String = DataMigrator.defaultOutputDirectory,
