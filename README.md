@@ -78,8 +78,8 @@ Requires macOS 14.2 or later on Apple Silicon. On first run macOS asks for Micro
   <img alt="MCP settings" src="https://stenografista.com/shot-mcp.png">
 </picture>
 
-- A local MCP server lets Claude Code, Codex, Cursor and other agents list, search and read recordings, re-transcribe them and write back corrected transcripts and summaries.
-- Off by default. It listens only on this Mac and requires a per-install token. Settings can register it with Claude Code, Codex and Cursor.
+- A local MCP server lets Claude Code, Claude Desktop, Codex, Cursor and other agents list, search and read recordings, re-transcribe them and write back corrected transcripts and summaries.
+- Off by default. It listens only on this Mac and requires a per-install token. Settings can register it with Claude Code, Codex and Cursor, and add it to Claude Desktop as an extension.
 
 ## Privacy
 

@@ -71,6 +71,7 @@ public struct Config {
     public var consentTimeoutSeconds: Double
     public var hostName: String?
     public var mcpServerEnabled: Bool
+    public var claudeDesktopBlocked: Bool
     public var preventSleepWhileProcessing: Bool
     public var workdirOverride: String?
 
@@ -104,6 +105,7 @@ public struct Config {
         consentTimeoutSeconds: Double = 30.0,
         hostName: String? = nil,
         mcpServerEnabled: Bool = false,
+        claudeDesktopBlocked: Bool = false,
         preventSleepWhileProcessing: Bool = true
     ) {
         self.outputDirectory = outputDirectory
@@ -127,6 +129,7 @@ public struct Config {
         self.consentTimeoutSeconds = consentTimeoutSeconds
         self.hostName = hostName
         self.mcpServerEnabled = mcpServerEnabled
+        self.claudeDesktopBlocked = claudeDesktopBlocked
         self.preventSleepWhileProcessing = preventSleepWhileProcessing
     }
 

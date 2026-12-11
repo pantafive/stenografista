@@ -21,6 +21,7 @@ public enum ConfigStore {
         static let debounceSeconds = "debounceSeconds"
         static let hostName = "hostName"
         static let mcpServerEnabled = "mcpServerEnabled"
+        static let claudeDesktopBlocked = "claudeDesktopBlocked"
         static let preventSleepWhileProcessing = "preventSleepWhileProcessing"
     }
 
@@ -40,6 +41,7 @@ public enum ConfigStore {
         d.set(config.saveSummaryDebug, forKey: Key.saveSummaryDebug)
         d.set(config.hostName, forKey: Key.hostName)
         d.set(config.mcpServerEnabled, forKey: Key.mcpServerEnabled)
+        d.set(config.claudeDesktopBlocked, forKey: Key.claudeDesktopBlocked)
         d.set(config.preventSleepWhileProcessing, forKey: Key.preventSleepWhileProcessing)
     }
 
@@ -98,6 +100,7 @@ public enum ConfigStore {
             config.hostName = d.string(forKey: Key.hostName)
         }
         config.mcpServerEnabled = d.bool(forKey: Key.mcpServerEnabled)
+        config.claudeDesktopBlocked = d.bool(forKey: Key.claudeDesktopBlocked)
         config.preventSleepWhileProcessing = d.object(forKey: Key.preventSleepWhileProcessing) as? Bool
             ?? config.preventSleepWhileProcessing
         config.preciseWordTiming = resolvePreciseWordTiming(in: d)

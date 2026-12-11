@@ -6,6 +6,7 @@ DerivedData/
 .DS_Store
 *.app/
 *.dmg
+*.mcpb
 .env
 *.p12
 *.key

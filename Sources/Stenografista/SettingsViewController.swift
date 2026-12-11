@@ -60,14 +60,23 @@ public final class SettingsViewController: NSObject {
     private var mcpServerSwitch: NSSwitch?
     private var browserRows: [(browser: BrowserExtensionOffer.Browser, detail: NSTextField, button: NSButton)] = []
     private var agentSwitches: [(agent: AgentRegistrar.Agent, toggle: NSSwitch, detail: NSTextField)] = []
+    private var claudeDesktopSwitch: NSSwitch?
+    private var claudeDesktopUpdate: NSButton?
+    private var claudeDesktopDetail: NSTextField?
+    private var claudeDesktopInstalling = false
+    private let claudeDesktopExtension: ClaudeDesktopExtension
 
     private let agentRegistrar: AgentRegistrar
     private var excludedAppsEntries: [(bundleID: String, name: String)] = []
 
-    public init(app: App, agentRegistrar: AgentRegistrar = AgentRegistrar()) {
+    public init(app: App, agentRegistrar: AgentRegistrar = AgentRegistrar(),
+                claudeDesktopExtension: ClaudeDesktopExtension = ClaudeDesktopExtension()) {
         self.agentRegistrar = agentRegistrar
+        self.claudeDesktopExtension = claudeDesktopExtension
         self.app = app
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(applicationDidBecomeActive),
+                                               name: NSApplication.didBecomeActiveNotification, object: nil)
     }
 
     public func show(section: Section? = nil) {
@@ -315,6 +324,19 @@ public final class SettingsViewController: NSObject {
             copy.lastItem?.target = self
             copy.lastItem?.action = #selector(copyMCPSnippet(_:))
         }
+        let claudeToggle = makeSwitch(#selector(toggleClaudeDesktop(_:)), "Claude Desktop")
+        claudeDesktopSwitch = claudeToggle
+        let update = NSButton(title: "Update", target: self, action: #selector(updateClaudeDesktopExtension))
+        update.controlSize = .small
+        Self.styleSecondary(update)
+        update.setAccessibilityLabel("Update the Claude Desktop extension")
+        update.isHidden = true
+        claudeDesktopUpdate = update
+        let claudeControls = NSStackView(views: [update, claudeToggle])
+        claudeControls.spacing = 8
+        let claudeDesktop = SettingsForm.row("Claude Desktop", detail: " ", control: claudeControls)
+        claudeDesktopDetail = claudeDesktop.detail
+        agentRows.append(claudeDesktop.view)
         copy.setAccessibilityLabel("Copy setup")
         let endpoint = SettingsForm.row("Endpoint and token", detail: "http://127.0.0.1:\(MCPServer.port)/mcp", control: copy)
         endpoint.detail.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
@@ -327,7 +349,7 @@ public final class SettingsViewController: NSObject {
             ]),
             SettingsForm.section("Connected agents"),
             SettingsForm.group(agentRows),
-            SettingsForm.note("Turning one on writes this Mac\u{2019}s endpoint into that agent\u{2019}s config."),
+            SettingsForm.note("Turning an agent on adds Stenografista to it. Claude Desktop asks you to confirm the install."),
             SettingsForm.section("Other agents"),
             SettingsForm.group([endpoint.view])
         ], spacing: 8, sectionGap: 20)
@@ -452,6 +474,7 @@ public final class SettingsViewController: NSObject {
             detail.stringValue = installed ? "" : "Not installed"
             detail.isHidden = installed
         }
+        refreshClaudeDesktopExtension()
         selectPopupItem(sttModelPopup, matching: config.sttModel.rawValue)
         selectPopupItem(sttLanguagePopup, matching: config.sttLanguage)
         preciseWordTimingSwitch?.state = config.preciseWordTiming ? .on : .off
@@ -558,6 +581,58 @@ public final class SettingsViewController: NSObject {
         guard sender.tag >= 0, sender.tag < snippets.count else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(snippets[sender.tag].snippet, forType: .string)
+    }
+
+    @objc private func applicationDidBecomeActive() {
+        claudeDesktopInstalling = false
+        refreshClaudeDesktopExtension()
+    }
+
+    private func refreshClaudeDesktopExtension() {
+        showClaudeDesktop(blocked: app?.config.claudeDesktopBlocked ?? false)
+    }
+
+    private func showClaudeDesktop(blocked: Bool) {
+        guard let toggle = claudeDesktopSwitch, let detail = claudeDesktopDetail else { return }
+        let row = ClaudeDesktopExtension.row(for: claudeDesktopExtension.state(), blocked: blocked,
+                                             installing: claudeDesktopInstalling)
+        toggle.state = row.isOn ? .on : .off
+        toggle.isEnabled = row.isEnabled
+        detail.stringValue = row.detail ?? ""
+        detail.isHidden = row.detail == nil
+        claudeDesktopUpdate?.isHidden = !row.showsUpdate
+    }
+
+    @objc private func toggleClaudeDesktop(_ sender: NSSwitch) {
+        guard sender.state == .on else {
+            app?.setClaudeDesktopBlocked(true)
+            showClaudeDesktop(blocked: true)
+            return
+        }
+        guard StatusBarController.confirmMCPPrivacyNotice() else {
+            sender.state = .off
+            return
+        }
+        _ = MCPServer.authToken()
+        if let app, !app.config.mcpServerEnabled {
+            app.setMCPServerEnabled(true)
+            mcpServerSwitch?.state = .on
+        }
+        app?.setClaudeDesktopBlocked(false)
+        switch claudeDesktopExtension.state() {
+        case .notInstalled:
+            claudeDesktopInstalling = true
+            claudeDesktopExtension.openInstaller()
+        case .installed(_, false, _):
+            ClaudeDesktopExtension.openExtensionsSettings()
+        default:
+            break
+        }
+        showClaudeDesktop(blocked: false)
+    }
+
+    @objc private func updateClaudeDesktopExtension() {
+        claudeDesktopExtension.openInstaller()
     }
 
     @objc private func toggleAgent(_ sender: NSSwitch) {

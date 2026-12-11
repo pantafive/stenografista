@@ -125,9 +125,26 @@ public final class MCPServer: @unchecked Sendable {
         return nil
     }
 
+    static let claudeDesktopClient = "claude-desktop"
+    static let claudeDesktopBlockedMessage = "Stenografista has Claude Desktop turned off. Turn it on in Stenografista "
+        + "Settings \u{2192} AI Agents \u{2192} Claude Desktop, or remove the extension in Claude Desktop "
+        + "Settings \u{2192} Extensions."
+
+    static func refusal(_ request: HTTPRequest, claudeDesktopBlocked: Bool) -> Data? {
+        guard claudeDesktopBlocked, request.headers["x-stenografista-client"] == claudeDesktopClient,
+              let message = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
+              message["method"] as? String == "tools/call", let id = message["id"] else { return nil }
+        let result: [String: Any] = ["content": [["type": "text", "text": claudeDesktopBlockedMessage]], "isError": true]
+        return try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result])
+    }
+
     private func respond(_ conn: NWConnection, request: HTTPRequest) {
         if let rejection = Self.gate(request, token: Self.authToken()) {
             send(conn, status: rejection, body: Data())
+            return
+        }
+        if let refusal = Self.refusal(request, claudeDesktopBlocked: app?.config.claudeDesktopBlocked ?? false) {
+            send(conn, status: "200 OK", body: refusal, contentType: "application/json")
             return
         }
         handleMessage(request.body) { response in
@@ -979,6 +996,16 @@ extension App {
                 self.mcpServer?.stop()
                 self.mcpServer = nil
             }
+            self.notifyStateChange()
+        }
+    }
+
+    public func setClaudeDesktopBlocked(_ blocked: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self._config.claudeDesktopBlocked = blocked
+            self._cachedConfig = self._config
+            ConfigStore.save(self._config)
             self.notifyStateChange()
         }
     }
