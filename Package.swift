@@ -32,7 +32,7 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-huggingface.git", from: "0.9.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.1.6"),
         .package(url: "https://github.com/soniqo/speech-swift.git", revision: "a64e863213050403e4b2d4deb289282c646fc7f0"),
-        .package(url: "https://github.com/pantafive/gigaam-v3-mlx", revision: "262e81817c1745a73291c5c421794d48a19cb717")
+        .package(url: "https://github.com/pantafive/gigaam-swift", .upToNextMinor(from: "0.1.0"))
     ],
     targets: [
         .target(
@@ -66,7 +66,7 @@ let package = Package(
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "Qwen3ASR", package: "speech-swift"),
                 .product(name: "AudioCommon", package: "speech-swift"),
-                .product(name: "GigaAMKit", package: "gigaam-v3-mlx")
+                .product(name: "GigaAM", package: "gigaam-swift")
             ],
             path: "Sources/Stenografista"
         ),
@@ -90,9 +90,11 @@ let package = Package(
                 "BrowserBridgeKit",
                 "Stenografista",
                 "MCPBridge",
-                .product(name: "AudioCommon", package: "speech-swift")
+                .product(name: "AudioCommon", package: "speech-swift"),
+                .product(name: "GigaAM", package: "gigaam-swift")
             ],
             path: "Tests/StenografistaTests",
+            exclude: ["Fixtures"],
             swiftSettings: [
                 .unsafeFlags(["-F", testingFrameworkPath])
             ],

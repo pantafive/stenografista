@@ -233,7 +233,7 @@ private func diarizedMergedFixture() -> (MockSpeechRecognizer, MockTrackExtracto
 
 @Test func prefersMergedAudio_ctcModelsFalse() {
     #expect(STTModel.parakeet.prefersMergedAudio == false)
-    #expect(STTModel.gigaamV3.prefersMergedAudio == false)
+    #expect(STTModel.gigaam.prefersMergedAudio == false)
 }
 
 // MARK: - Helpers

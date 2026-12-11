@@ -9,20 +9,6 @@ public struct PinnedHubModel: Sendable, Equatable {
 }
 
 public enum HubModelPins {
-    public static let gigaAMv3 = PinnedHubModel(
-        repoId: "kruatech/gigaam-v3-mlx",
-        revision: "2478743c1c449a468ee163bc3030170d1a2e81fb",
-        files: [
-            "checksums.sha256": "253ab624b3ba496d038c8d4615550949f3ccd906",
-            "hann_window.f32.bin": "834a6744851a775dbb1831e9e17f0f702599b4d52c1d97d7638b3f170824419f",
-            "manifest.json": "a22e424c6f409db365a095f909104a8f4590935b",
-            "mel_filterbank_mel_freq.f32.bin": "e9425a25940359fb85efeaf6651f81679971a1c46bec1af3aba943ec8a5fd793",
-            "tokenizer.model": "828c12c991019eef952a960661f25a92d6ad279591e2ea466b4aeddf1d20a18a",
-            "tokenizer_vocab.json": "141ec73394d8f8b7dcb45eabf74dad314d00d3ce",
-            "weights.fp16.safetensors": "2ff6d955a61003e0d3cb2155be36c14aa3df69c879713f30880ddd07d71fde21"
-        ]
-    )
-
     public static let forcedAligner = PinnedHubModel(
         repoId: ForcedAlignerVariant.mlx4bit.rawValue,
         revision: "f0e9f12a0ddbcb5f1e1b7f0339090628f1cede1d",

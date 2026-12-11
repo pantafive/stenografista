@@ -58,7 +58,7 @@ struct HubModelStoreTests {
     }
 
     @Test func pinsNameFullCommitsAndContentHashes() {
-        let all = [HubModelPins.gigaAMv3, HubModelPins.forcedAligner] + HubModelPins.summaryModels.values
+        let all = [HubModelPins.forcedAligner] + HubModelPins.summaryModels.values
         for pin in all {
             #expect(pin.revision.count == 40, "\(pin.repoId)")
             #expect(!pin.files.isEmpty, "\(pin.repoId)")

@@ -20,6 +20,7 @@ enum ModelLoadCoordinator {
         stallTimeout: Duration = .seconds(90),
         maxAttempts: Int = 3,
         backoff: Duration = .seconds(2),
+        isRetryable: @Sendable (Error) -> Bool = { _ in true },
         operation: @Sendable @escaping (_ heartbeat: @Sendable @escaping () -> Void) async throws -> T
     ) async throws -> T {
         var lastError: Error?
@@ -35,6 +36,9 @@ enum ModelLoadCoordinator {
             } catch {
                 lastError = error
                 Log.info("[ModelLoad] \(label): attempt \(attempt)/\(maxAttempts) failed — \(error)", tag: "ModelLoad")
+                guard isRetryable(error) else {
+                    throw LoadError.failed(label: label, attempts: attempt, underlying: error)
+                }
                 if attempt < maxAttempts {
                     try? await Task.sleep(for: backoff)
                 }

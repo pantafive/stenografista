@@ -1116,7 +1116,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         _pendingRetranscribe.removeValue(forKey: mergedPath)
 
         var jobConfig = globalConfig
-        if let model = STTModel(rawValue: settings.model) { jobConfig.sttModel = model }
+        if let model = STTModel(storedValue: settings.model) { jobConfig.sttModel = model }
         jobConfig.sttLanguage = settings.language
         let temp = Self.makeTranscriber(config: jobConfig, hostVoiceprint: hostVoiceprint)
         temp.onProgress = { [weak self] progress in

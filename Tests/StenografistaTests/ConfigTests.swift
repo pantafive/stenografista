@@ -26,8 +26,22 @@ private func clearConfigDefaults() {
     #expect(STTModel(rawValue: "whisper-large-turbo") == .whisperLargeTurbo)
     #expect(STTModel(rawValue: "whisper-large-v3") == .whisperLargeV3)
     #expect(STTModel(rawValue: "parakeet") == .parakeet)
-    #expect(STTModel(rawValue: "gigaam-v3") == .gigaamV3)
+    #expect(STTModel(rawValue: "gigaam-v4") == .gigaam)
     #expect(STTModel(rawValue: "invalid") == nil)
+}
+
+@Test func storedGigaAMv3ChoiceMovesToV4() {
+    #expect(STTModel(rawValue: "gigaam-v3") == nil)
+    #expect(STTModel(storedValue: "gigaam-v3") == .gigaam)
+    #expect(STTModel(storedValue: "gigaam-v4") == .gigaam)
+    #expect(STTModel(storedValue: "parakeet") == .parakeet)
+    #expect(STTModel(storedValue: "invalid") == nil)
+}
+
+@Test func recordingsKeepTheirGigaAMVersionName() {
+    #expect(STTModel.displayName(stored: "gigaam-v3") == "GigaAM v3")
+    #expect(STTModel.displayName(stored: "gigaam-v4") == STTModel.gigaam.displayName)
+    #expect(STTModel.displayName(stored: "unknown-model") == "unknown-model")
 }
 
 @Test func sttModelDisplayNames() {
@@ -74,6 +88,13 @@ struct ConfigPersistenceTests {
         #expect(loaded.sttModel == .whisperLargeTurbo)
         #expect(loaded.sttLanguage == "de")
         #expect(loaded.preventSleepWhileProcessing == false)
+    }
+
+    @Test func savedGigaAMv3ChoiceLoadsAsV4() {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("gigaam-v3", forKey: "sttModel")
+        #expect(ConfigStore.loadSaved().sttModel == .gigaam)
     }
 
     @Test func loadSavedReturnsDefaultsWhenEmpty() {
