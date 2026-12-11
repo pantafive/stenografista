@@ -119,6 +119,33 @@ import Testing
     #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/Qwen3-14B-4bit") == 14)
 }
 
+@Test func bug_paramBillions_readsEffectiveAndMixtureOfExpertsNames() {
+    #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/gemma-4-e4b-it-4bit") == 4)
+    #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/gemma-4-12B-it-4bit") == 12)
+}
+
+@Test func bug_memoryRequired_gemma4_coversMeasuredPeak() {
+    let e4b = MemoryPressureGuard.summarizationMinimumBytes(forModel: "mlx-community/gemma-4-e4b-it-4bit")
+    let twelve = MemoryPressureGuard.summarizationMinimumBytes(forModel: "mlx-community/gemma-4-12B-it-4bit")
+    #expect(e4b == 5_300_000_000)
+    #expect(e4b >= 5_250_000_000)
+    #expect(twelve == 9_000_000_000)
+    #expect(twelve >= 8_760_000_000)
+}
+
+@Test func bug_memoryRequired_qwen8BKeepsSizeEstimate() {
+    let gib = 1_073_741_824.0
+    #expect(MemoryPressureGuard.summarizationMinimumBytes(forModel: "mlx-community/Qwen3-8B-4bit-AWQ")
+        == MemoryPressureGuard.summarizationMinimumBytes + UInt64(4 * 0.72 * gib))
+}
+
+@Test func bug_memoryRequired_everyOfferedModelHasAThreshold() {
+    for choice in Config.summaryModelChoices {
+        #expect(MemoryPressureGuard.summarizationMinimumBytes(forModel: choice.id)
+            > MemoryPressureGuard.summarizationMinimumBytes, "\(choice.id)")
+    }
+}
+
 @Test func bug_paramBillions_parsesLowercaseSizeButNotBitWidth() {
     #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/gemma-3-text-4b-it-4bit") == 4)
     #expect(MemoryPressureGuard.paramBillions(in: "mlx-community/gemma-3-text-12b-it-4bit") == 12)
@@ -132,9 +159,41 @@ import Testing
         == MemoryPressureGuard.summarizationMinimumBytes(forModel: id))
 }
 
-@Test func bug_defaultSummaryModel_is4B() {
-    #expect(Config.defaultSummaryModel.contains("4B"))
-    #expect(!Config.defaultSummaryModel.contains("8B"))
+@Test func bug_defaultSummaryModel_isGemma4E4B() {
+    #expect(Config.defaultSummaryModel == "mlx-community/gemma-4-e4b-it-4bit")
+    #expect(Config.summaryModelChoices.first?.id == Config.defaultSummaryModel)
+}
+
+@Test func bug_summaryModelChoices_matchPins() {
+    let offered = Set(Config.summaryModelChoices.map(\.id))
+    #expect(offered == Set(HubModelPins.summaryModels.keys))
+    for (id, pin) in HubModelPins.summaryModels {
+        #expect(pin.repoId == id)
+        #expect(pin.revision.count == 40)
+        #expect(pin.files.keys.contains("config.json"), "\(id)")
+        #expect(pin.files.keys.contains("tokenizer.json"), "\(id)")
+        #expect(pin.files.keys.contains { $0.hasSuffix(".safetensors") }, "\(id)")
+    }
+}
+
+@Test func bug_gemmaPins_includeChatTemplateAndGenerationConfig() {
+    for id in Config.summaryModelChoices.map(\.id) where id.contains("gemma-4") {
+        let files = HubModelPins.summaryModels[id]?.files ?? [:]
+        #expect(files["chat_template.jinja"] != nil, "\(id)")
+        #expect(files["generation_config.json"] != nil, "\(id)")
+    }
+}
+
+@Test func bug_retiredSummaryModels_areNotOfferedAndMapToOfferedModels() {
+    let offered = Set(Config.summaryModelChoices.map(\.id))
+    for (retired, replacement) in Config.retiredSummaryModelReplacements {
+        #expect(!offered.contains(retired))
+        #expect(offered.contains(replacement))
+        #expect(Config.offeredSummaryModel(for: retired) == replacement)
+    }
+    #expect(Config.offeredSummaryModel(for: "mlx-community/Unknown-4bit") == Config.defaultSummaryModel)
+    #expect(Config.offeredSummaryModel(for: "mlx-community/Unknown-4bit", fallback: "x") == "x")
+    for id in offered { #expect(Config.offeredSummaryModel(for: id, fallback: "x") == id) }
 }
 
 @Test func bug_availableMemory_countsReclaimableInactive_soHeavyWorkIsAdmitted() {

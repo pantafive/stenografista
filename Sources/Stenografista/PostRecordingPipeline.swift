@@ -922,7 +922,10 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     // MARK: - Per-Recording Re-summarization
 
     public func resummarize(mergedPath: String, srtPath: String, settings: RecordingMetadata.SummarySettings, globalConfig: Config) {
-        queue.async { self.resummarizeOnQueue(mergedPath: mergedPath, srtPath: srtPath, settings: settings, globalConfig: globalConfig) }
+        let offered = RecordingMetadata.SummarySettings(
+            model: Config.offeredSummaryModel(for: settings.model, fallback: globalConfig.summaryModel),
+            language: settings.language, customPrompt: settings.customPrompt)
+        queue.async { self.resummarizeOnQueue(mergedPath: mergedPath, srtPath: srtPath, settings: offered, globalConfig: globalConfig) }
     }
 
     public func retranscribe(mergedPath: String, settings: RecordingMetadata.STTSettings, globalConfig: Config) {

@@ -21,7 +21,8 @@ enum ModelMaintenance {
             migrated += 1
             let s = task.settings
             let settings = RecordingMetadata.SummarySettings(
-                model: target, language: s.language, customPrompt: s.customPrompt)
+                model: Config.offeredSummaryModel(for: s.model, fallback: target),
+                language: s.language, customPrompt: s.customPrompt)
             return PendingResummarize(mergedPath: task.mergedPath, srtPath: task.srtPath, settings: settings)
         }
         return (out, migrated)

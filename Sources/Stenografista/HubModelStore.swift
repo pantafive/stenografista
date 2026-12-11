@@ -37,21 +37,17 @@ public enum HubModelPins {
     )
 
     public static let summaryModels: [String: PinnedHubModel] = [
-        "mlx-community/Qwen3-4B-Instruct-2507-4bit": PinnedHubModel(
-            repoId: "mlx-community/Qwen3-4B-Instruct-2507-4bit",
-            revision: "50d427756c6b1b2fe0c0a10f67fbda1fc8e82c1b",
+        "mlx-community/gemma-4-e4b-it-4bit": PinnedHubModel(
+            repoId: "mlx-community/gemma-4-e4b-it-4bit",
+            revision: "475b9088d29754a3379866cf5aeb6b41acd313c2",
             files: [
-                "added_tokens.json": "b54f9135e44c1e81047e8d05cb027af8bc039eed",
-                "chat_template.jinja": "a18870ad4ba26ac6c43758fc506c1bb6ff206bb4",
-                "config.json": "ce8b8eccd1cdf6d8a30767f58e8ff858dd15eab5",
-                "generation_config.json": "432531a002c181a19de338313d2375e9d7494d7e",
-                "merges.txt": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
-                "model.safetensors": "2a73c6c248601ab904e035548abd8e6abb65ea27dcb5f342fb0a8910eb44173f",
-                "model.safetensors.index.json": "4741a210f9920c2949ca73bbb2a7ce9583e7fd83",
-                "special_tokens_map.json": "ac23c0aaa2434523c494330aeb79c58395378103",
-                "tokenizer.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
-                "tokenizer_config.json": "474bbcd82077828bdec32b8dbc1826cdff2a792a",
-                "vocab.json": "4783fe10ac3adce15ac8f358ef5462739852c569"
+                "chat_template.jinja": "c19999a347da729cf62806a8ddb7eb8e315223b5",
+                "config.json": "4ee08502c4f98810dd43800ec849bd69f94adc98",
+                "generation_config.json": "e605bb4523b1462ea9d9a3810b9e3ecf7ab7b1f6",
+                "model.safetensors": "932b8271fc3fe65adcc78b96c10c6268bbfb13e8f67d1358727c0d6ee97e1eff",
+                "model.safetensors.index.json": "c03ce5f7086b735345038501f731634de064493b",
+                "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+                "tokenizer_config.json": "cf6235aee46a24bf71f251c0a4e7a0379948f7d2"
             ]
         ),
         "mlx-community/Qwen3-8B-4bit-AWQ": PinnedHubModel(
@@ -69,20 +65,18 @@ public enum HubModelPins {
                 "vocab.json": "4783fe10ac3adce15ac8f358ef5462739852c569"
             ]
         ),
-        "mlx-community/Qwen3-14B-4bit": PinnedHubModel(
-            repoId: "mlx-community/Qwen3-14B-4bit",
-            revision: "a4d9b2df59d2c150bef02fcbe0d91046b7ca33a4",
+        "mlx-community/gemma-4-12B-it-4bit": PinnedHubModel(
+            repoId: "mlx-community/gemma-4-12B-it-4bit",
+            revision: "73bcf09092aa277861d5a191b989b666f7f32e8f",
             files: [
-                "added_tokens.json": "b54f9135e44c1e81047e8d05cb027af8bc039eed",
-                "config.json": "38386939cee12ed747ace23c207f2d1f1ea111e5",
-                "merges.txt": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
-                "model-00001-of-00002.safetensors": "5795efcfc7c96fd273e600562e8b111bfcc427415de9001d0a07e70cd99cff19",
-                "model-00002-of-00002.safetensors": "2814562d654fe2d541fd4682804a0ccaa400e79701872c8e9f5998cf9481fdf8",
-                "model.safetensors.index.json": "7ca9a1b8e12ec323d0c74fb3bc3cbf8269aaabdc",
-                "special_tokens_map.json": "ac23c0aaa2434523c494330aeb79c58395378103",
-                "tokenizer.json": "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
-                "tokenizer_config.json": "7345216a0785dc7086e8c245b2a9d3896ce2b756",
-                "vocab.json": "4783fe10ac3adce15ac8f358ef5462739852c569"
+                "chat_template.jinja": "e61bbfe9a31db79ea1e4e557b046f895ad7899d0",
+                "config.json": "d70dc3961e79b7bc4f4aef8eb875d67ebd144527",
+                "generation_config.json": "d09dccf1b9aee197ef72a6e88a1ceff74b842ff3",
+                "model-00001-of-00002.safetensors": "0d58feed0c98a69c07317b4481aeae5ab2785f12a496ea96ab24c4842808de78",
+                "model-00002-of-00002.safetensors": "5b00a1bcb596ce6e827b4cdea6ecf2a0f35bb01306eb87c1ea4b3bcde36c7755",
+                "model.safetensors.index.json": "c50946ccb1c9cbd9c5410164b0e8b7251062ac78",
+                "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+                "tokenizer_config.json": "5c5c5b11eeb9f94ce14c6a7b058745662ae9f68a"
             ]
         )
     ]
