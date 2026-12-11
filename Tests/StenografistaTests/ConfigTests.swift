@@ -8,7 +8,7 @@ private func clearConfigDefaults() {
         "outputDirectory", "transcriptionEnabled",
         "sttModel", "sttEngine", "sttLanguage",
         "summaryPrompt", "summaryCustomPrompt", "summaryModel", "summaryLanguage",
-        "summaryQuality", "preventSleepWhileProcessing"
+        "summaryQuality", "preventSleepWhileProcessing", "preciseWordTiming", "summaryEnabled"
     ] {
         d.removeObject(forKey: key)
     }
@@ -88,6 +88,25 @@ struct ConfigPersistenceTests {
         #expect(loaded.preventSleepWhileProcessing == true)
     }
 
+    @Test func summaryAndWordTimingSwitchesRoundTrip() {
+        defer { clearConfigDefaults() }
+
+        var config = Config()
+        config.summaryEnabled = false
+        config.preciseWordTiming = false
+        ConfigStore.save(config)
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.summaryEnabled == false)
+        #expect(loaded.preciseWordTiming == false)
+    }
+
+    @Test func summariesDefaultOnWhenAbsent() {
+        defer { clearConfigDefaults() }
+
+        #expect(ConfigStore.loadSaved().summaryEnabled == true)
+    }
+
     @Test func configDefaultsHaveTranscriptionAndSummaryEnabled() {
         let config = Config()
         #expect(config.transcriptionEnabled == true)
@@ -145,5 +164,47 @@ struct ConfigPersistenceTests {
 
         let loaded = ConfigStore.loadSaved()
         #expect(loaded.sttLanguage == nil)
+    }
+}
+
+// MARK: - Precise word timing default
+
+private func withIsolatedDefaults(_ body: (UserDefaults) -> Void) {
+    let suite = "stenografista.test.wordtiming-\(UUID().uuidString)"
+    // A unique suite name always yields a store.
+    // swiftlint:disable:next force_unwrapping
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    body(store)
+}
+
+@Test func preciseWordTiming_freshInstall_offAndPersisted() {
+    withIsolatedDefaults { store in
+        #expect(ConfigStore.resolvePreciseWordTiming(in: store) == false)
+        store.set(true, forKey: "SUHasLaunchedBefore")
+        #expect(ConfigStore.resolvePreciseWordTiming(in: store) == false)
+    }
+}
+
+@Test(arguments: ConfigStore.earlierLaunchMarkers)
+func preciseWordTiming_existingInstallWithoutKey_onAndPersisted(marker: String) {
+    withIsolatedDefaults { store in
+        store.set(true, forKey: marker)
+        #expect(ConfigStore.resolvePreciseWordTiming(in: store) == true)
+        store.removeObject(forKey: marker)
+        #expect(ConfigStore.resolvePreciseWordTiming(in: store) == true)
+    }
+}
+
+@Test(arguments: [true, false])
+func preciseWordTiming_savedValueWins(saved: Bool) {
+    withIsolatedDefaults { fresh in
+        fresh.set(saved, forKey: "preciseWordTiming")
+        #expect(ConfigStore.resolvePreciseWordTiming(in: fresh) == saved)
+    }
+    withIsolatedDefaults { existing in
+        existing.set(true, forKey: "SUHasLaunchedBefore")
+        existing.set(saved, forKey: "preciseWordTiming")
+        #expect(ConfigStore.resolvePreciseWordTiming(in: existing) == saved)
     }
 }

@@ -740,8 +740,11 @@ public final class MCPServer: @unchecked Sendable {
             DispatchQueue.main.async { RecordingContentCache.invalidate(for: item.mergedPath) }
         }
         let ids = targets.map { $0.timestampString }.joined(separator: ", ")
+        let followUp = app.config.summaryEnabled
+            ? "Summaries and titles regenerate after each"
+            : "Summaries are turned off in settings, so no summaries or titles are written"
         return ("Queued \(targets.count) recording(s) for re-transcription with \(modelRaw): \(ids). "
-            + "Summaries and titles regenerate after each; poll get_status for progress. Note: the queue "
+            + "\(followUp); poll get_status for progress. Note: the queue "
             + "is in-memory — if the app quits before a recording is processed, it will be re-transcribed "
             + "with the app's default model instead.", false)
     }

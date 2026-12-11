@@ -171,6 +171,7 @@ extension App {
                 RecordingMetadata.SourceApp(bundleID: $0.bundleID, name: $0.name)
             }
             var metadata = RecordingMetadata(sourceApp: sourceApp)
+            metadata.autoSummary = _config.summaryEnabled
             if _config.transcriptionEnabled {
                 metadata.stt = RecordingMetadata.STTSettings(
                     model: _config.sttModel.rawValue,

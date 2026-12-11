@@ -455,7 +455,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
         watcher.start { [weak self] in
             guard let self else { return }
-            self.queue.async { self.handleWatcherTick(watcher: watcher, config: config) }
+            self.queue.async { self.handleWatcherTick(watcher: watcher, config: self._config ?? config) }
         }
     }
 
@@ -555,7 +555,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     }
 
     private func drainNextPendingResummarize() {
-        guard !_isSummarizing, !_isTranscribing, let next = _pendingResummarize.first else { return }
+        guard _config?.summaryEnabled != false,
+              !_isSummarizing, !_isTranscribing, let next = _pendingResummarize.first else { return }
         let config = _config ?? Config()
         resummarizeOnQueue(mergedPath: next.mergedPath, srtPath: next.srtPath,
                            settings: next.settings, globalConfig: config, fromQueue: true)
@@ -653,7 +654,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         if config.transcriptionEnabled, !fm.fileExists(atPath: srtPath) {
             log("Rebuild batch: transcribing \(mergedPath) (\(_rebuildQueue.count) remaining)")
             transcribe(mergedPath: mergedPath)
-        } else if config.summaryEnabled, fm.fileExists(atPath: srtPath), !fm.fileExists(atPath: summaryPath) {
+        } else if config.summaryEnabled, fm.fileExists(atPath: srtPath), !fm.fileExists(atPath: summaryPath),
+                  OutputDirectoryWatcher.allowsAutoSummary(mergedPath) {
             log("Rebuild batch: summarizing \(mergedPath) (\(_rebuildQueue.count) remaining)")
             executeSummarizationPhase(for: mergedPath, srtPath: srtPath)
         } else {
@@ -671,7 +673,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         titleOnly: Bool = false,
         summaryPath: String? = nil
     ) {
-        guard let summarizer else {
+        guard let summarizer, OutputDirectoryWatcher.allowsAutoSummary(mergedPath) else {
             _currentMergedPath = nil
             onSessionPipelineComplete?(mergedPath)
             return
@@ -823,6 +825,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
     public func rebuildTranscriber(config: Config) {
         queue.async {
+            self._config = config
             guard config.transcriptionEnabled else { return }
             self.transcriber?.onTranscriptionComplete = nil
             self.transcriber?.onProgress = nil
@@ -850,26 +853,44 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
     public func rebuildSummarizer(config: Config) {
         queue.async {
-            guard config.summaryEnabled else { return }
-            self.summarizer?.onSummaryComplete = nil
-            self.summarizer?.onTitleComplete = nil
-            self.summarizer?.cancel()
-            self._activeSummarizer = nil
-            CrashReporter.updateOperation(nil)
-            self.mlxEngine?.unload()
-            self._isSummarizing = false
-            self._currentMergedPath = nil
-            self._progressStatus = nil
-            self.retryScheduler.cancel(kind: .summary)
-            self._pendingSummaryRetryPaths.removeAll()
-            let (s, engine) = Self.makeSummarizer(config: config)
-            self.summarizer = s
-            self.mlxEngine = engine
-            self.wireSummarizerCallbacks(s, mlxEngine: engine)
-            self.errorReporter.resolve(.summarizationFailed)
+            self._config = config
+            if !config.summaryEnabled { self._activeSummarizer?.cancel() }
+            self.tearDownSummarizer()
+            guard let built = Self.makeSummarizerIfEnabled(config: config) else {
+                if !self._pendingResummarize.isEmpty {
+                    self._pendingResummarize.removeAll()
+                    ResummarizeQueueStore.save([])
+                }
+                self.log("Summaries turned off")
+                self.notifyStatusChange()
+                return
+            }
+            self.summarizer = built.0
+            self.mlxEngine = built.1
+            self.wireSummarizerCallbacks(built.0, mlxEngine: built.1)
             self.log("Rebuilt summarizer: model=\(config.summaryModel)")
             self.notifyStatusChange()
+            self.drainNextPendingResummarize()
         }
+    }
+
+    private func tearDownSummarizer() {
+        summarizer?.onSummaryComplete = nil
+        summarizer?.onTitleComplete = nil
+        summarizer?.cancel()
+        _activeSummarizer = nil
+        CrashReporter.updateOperation(nil)
+        mlxEngine?.unload()
+        summarizer = nil
+        mlxEngine = nil
+        if _isSummarizing {
+            _currentMergedPath = nil
+            _progressStatus = nil
+        }
+        _isSummarizing = false
+        retryScheduler.cancel(kind: .summary)
+        _pendingSummaryRetryPaths.removeAll()
+        errorReporter.resolve(.summarizationFailed)
     }
 
     public func disableTranscription() {
@@ -893,19 +914,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
     public func disableSummarization() {
         queue.async {
-            self.summarizer?.onSummaryComplete = nil
-            self.summarizer?.onTitleComplete = nil
-            self.summarizer?.cancel()
-            self._activeSummarizer = nil
-            CrashReporter.updateOperation(nil)
-            self.mlxEngine?.unload()
-            self.summarizer = nil
-            self.mlxEngine = nil
-            self._isSummarizing = false
-            self._currentMergedPath = nil
-            self.retryScheduler.cancel(kind: .summary)
-            self._pendingSummaryRetryPaths.removeAll()
-            self.errorReporter.resolve(.summarizationFailed)
+            self.tearDownSummarizer()
+            self.notifyStatusChange()
         }
     }
 
@@ -959,6 +969,11 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         mergedPath: String, srtPath: String, settings: RecordingMetadata.SummarySettings,
         globalConfig: Config, fromQueue: Bool = false
     ) {
+        guard _config?.summaryEnabled != false else {
+            log("Re-summarize skipped for \(mergedPath): summaries are turned off")
+            onError?("Summaries Are Off", "Turn on Summaries in Settings \u{2192} Recognition to summarize recordings.")
+            return
+        }
         clearCancelled(mergedPath: mergedPath)
         if !fromQueue { clearTerminalState(mergedPath) }
         let request = PendingResummarize(mergedPath: mergedPath, srtPath: srtPath, settings: settings)

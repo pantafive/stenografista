@@ -50,6 +50,30 @@ extension App {
         }
     }
 
+    public func setPreciseWordTiming(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self._config.preciseWordTiming = enabled
+            self._cachedConfig = self._config
+            ConfigStore.save(self._config)
+            self.ensurePipeline()
+            self.pipeline?.rebuildTranscriber(config: self._config)
+            self.notifyStateChange()
+        }
+    }
+
+    public func setSummaryEnabled(_ enabled: Bool) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self._config.summaryEnabled = enabled
+            self._cachedConfig = self._config
+            ConfigStore.save(self._config)
+            self.ensurePipeline()
+            self.pipeline?.rebuildSummarizer(config: self._config)
+            self.notifyStateChange()
+        }
+    }
+
     public func setSummaryPrompt(_ preset: SummaryPrompt) {
         queue.async { [weak self] in
             guard let self else { return }

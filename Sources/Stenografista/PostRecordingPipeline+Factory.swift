@@ -48,7 +48,7 @@ extension PostRecordingPipeline {
 
         let speakerClusterer: SpeakerClusterer? = diarizer != nil ? SpeakerClusterer() : nil
 
-        let forcedAligner: ForcedAligner? = config.sttModel.prefersMergedAudio
+        let forcedAligner: ForcedAligner? = config.sttModel.prefersMergedAudio && config.preciseWordTiming
             ? ForcedAligner(language: config.sttLanguage)
             : nil
 
@@ -87,6 +87,10 @@ extension PostRecordingPipeline {
         return (summarizer, mlxEngine)
     }
 
+    static func makeSummarizerIfEnabled(config: Config) -> (Summarizer, MLXSummarizer?)? {
+        config.summaryEnabled ? makeSummarizer(config: config) : nil
+    }
+
     public static func make(config: Config, errorReporter: ErrorReporting) -> PostRecordingPipeline {
         let hostVoiceprint: HostVoiceprintManager
         let speakerRegistry: SpeakerRegistry
@@ -108,20 +112,11 @@ extension PostRecordingPipeline {
         } else {
             transcriber = nil
         }
-        let summarizer: Summarizer?
-        let mlxEngine: MLXSummarizer?
-        if config.summaryEnabled {
-            let result = makeSummarizer(config: config)
-            summarizer = result.0
-            mlxEngine = result.1
-        } else {
-            summarizer = nil
-            mlxEngine = nil
-        }
+        let summary = makeSummarizerIfEnabled(config: config)
         return PostRecordingPipeline(
             transcriber: transcriber,
-            summarizer: summarizer,
-            mlxEngine: mlxEngine,
+            summarizer: summary?.0,
+            mlxEngine: summary?.1,
             errorReporter: errorReporter,
             hostVoiceprint: hostVoiceprint,
             speakerRegistry: speakerRegistry

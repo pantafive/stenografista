@@ -183,6 +183,7 @@ public enum RecordingMetadataStore {
         defer { lock.unlock() }
         var meta = loadOrCreate(at: path)
         meta.summary = settings
+        meta.autoSummary = true
         try? save(meta, to: path)
     }
 

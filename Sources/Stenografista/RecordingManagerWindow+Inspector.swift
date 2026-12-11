@@ -173,7 +173,7 @@ extension RecordingManagerWindow {
         stack.addArrangedSubview(spacer)
         var actions: [(String, Selector, Bool)] = [
             ("Transcribe Again\u{2026}", #selector(retranscribe), item.hasAudio),
-            ("Summarize Again\u{2026}", #selector(resummarize), item.hasTranscript),
+            ("Summarize Again\u{2026}", #selector(resummarize), item.hasTranscript && app?.config.summaryEnabled != false),
             ("Show in Finder", #selector(showSelectedInFinder), true)
         ]
         if !item.hasAudio { actions.removeFirst() }

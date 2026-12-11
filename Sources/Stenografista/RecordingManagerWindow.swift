@@ -410,6 +410,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                 for subItem in sub.items { subItem.isEnabled = hasItem }
             }
         }
+        menu.items.first { $0.action == #selector(contextResummarize) }?.isEnabled = hasItem && app?.config.summaryEnabled != false
         if let cancelItem = menu.items.first(where: { $0.action == #selector(contextCancelProcessing) }) {
             let cancellable: Bool
             if let item = contextMenuItem() {
@@ -1374,6 +1375,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         let pipelineProcessingThis = lastPipelineProcessingThis
         let pendingMessage = self.pendingMessage(for: item, tab: tab)
+        let summariesOff = app?.config.summaryEnabled == false
 
         let hostName = app?.config.hostName
         let pipeline = app?.pipeline
@@ -1403,11 +1405,14 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                     hasSummary: hasSummaryNow, summaryPath: summaryPath,
                     pipelineProcessingThis: pipelineProcessingThis, pipelineQueuedThis: pipelineQueuedThis,
                     terminal: metadata?.processing?.terminal, terminalReason: metadata?.processing?.lastReason,
-                    waitingForMemory: waitingForMemory, pendingMessage: pendingMessage)
+                    waitingForMemory: waitingForMemory, pendingMessage: pendingMessage,
+                    summaryOffMessage: RecordingTabRenderer.summaryOffMessage(
+                        summariesOff: summariesOff, autoSummary: metadata?.autoSummary ?? true))
             }
 
             DispatchQueue.main.async { [weak self] in
-                if pendingMessage == nil, !pipelineProcessingThis, !pipelineQueuedThis, !waitingForMemory {
+                if pendingMessage == nil, !summariesOff, metadata?.autoSummary != false,
+                   !pipelineProcessingThis, !pipelineQueuedThis, !waitingForMemory {
                     RecordingContentCache.set(content, forKey: cacheKey)
                 }
                 guard let self,

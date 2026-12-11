@@ -168,7 +168,8 @@ extension RecordingManagerWindow: NSTableViewDelegate {
         if let status, status.queuedRetranscribePaths.contains(path) {
             return .queuedTranscription
         }
-        if item.hasTranscript, item.hasSummary {
+        let summariesOff = app?.config.summaryEnabled == false || !item.autoSummary
+        if item.hasTranscript, item.hasSummary || (summariesOff && item.processingTerminal != .noSpeech) {
             return .done
         }
         if let status, status.memoryDeferredPaths.contains(path) {

@@ -183,11 +183,15 @@ enum RecordingTabRenderer {
         terminal: RecordingMetadata.ProcessingStatus.Terminal? = nil,
         terminalReason: String? = nil,
         waitingForMemory: Bool = false,
-        pendingMessage: String? = nil
+        pendingMessage: String? = nil,
+        summaryOffMessage: String? = nil
     ) -> DetailContent {
         guard hasSummary else {
             if terminal == nil, let pendingMessage {
                 return emptyState(pendingMessage)
+            }
+            if let summaryOffMessage, terminal != .noSpeech {
+                return emptyState(summaryOffMessage)
             }
             switch terminal {
             case .noSpeech:
@@ -270,6 +274,14 @@ enum RecordingTabRenderer {
         case let .some(progress):
             return progress.compactText
         }
+    }
+
+    static func summaryOffMessage(summariesOff: Bool, autoSummary: Bool) -> String? {
+        if summariesOff { return "Summaries are turned off.\nTurn them on in Settings \u{2192} Recognition." }
+        if !autoSummary {
+            return "Summaries were off when this was recorded.\nChoose Summarize Again\u{2026} in Info to write one."
+        }
+        return nil
     }
 
     static func emptyState(_ text: String) -> DetailContent {

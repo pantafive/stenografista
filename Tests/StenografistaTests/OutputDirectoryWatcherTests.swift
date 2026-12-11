@@ -324,6 +324,20 @@ import Testing
 
 // MARK: - Helpers
 
+@Test func scanOnce_summaryDisabled_noTitleWork() throws {
+    let tmpDir = makeTmpDir()
+    defer { cleanup(tmpDir) }
+
+    let mergedPath = URL(fileURLWithPath: tmpDir).appendingPathComponent("2025-01-15_14-30-00_merged.m4a").path
+    FileManager.default.createFile(atPath: mergedPath, contents: Data())
+    FileManager.default.createFile(atPath: PathUtils.transcriptPath(for: mergedPath), contents: Data())
+    try "A short summary.".write(toFile: PathUtils.summaryPath(for: mergedPath), atomically: true, encoding: .utf8)
+
+    let watcher = OutputDirectoryWatcher(outputDirectory: tmpDir, minFileAge: 0)
+    #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: false) == nil)
+    #expect(watcher.countPendingFiles(transcriptionEnabled: true, summaryEnabled: false) == 0)
+}
+
 private func makeTmpDir() -> String {
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("watcher-test-\(UUID().uuidString)").path
     // swiftlint:disable:next force_try
