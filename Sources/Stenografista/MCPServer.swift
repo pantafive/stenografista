@@ -726,10 +726,11 @@ public final class MCPServer: @unchecked Sendable {
     }
 
     private func retranscribe(app: App, dir: String, args: [String: Any]) -> (String, Bool) {
-        guard let modelRaw = args["model"] as? String, STTModel(rawValue: modelRaw) != nil else {
+        guard let requested = args["model"] as? String, let model = STTModel(storedValue: requested) else {
             let valid = STTModel.allCases.map { $0.rawValue }.joined(separator: ", ")
             return ("Invalid model. Valid models: \(valid)", true)
         }
+        let modelRaw = model.rawValue
         let language = args["language"] as? String
 
         var targets: [RecordingItem] = []

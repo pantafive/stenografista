@@ -52,7 +52,7 @@ public enum ConfigStore {
             config.outputDirectory = dir
         }
         let sttRaw = d.string(forKey: Key.sttModel) ?? d.string(forKey: "sttEngine")
-        if let raw = sttRaw, let model = STTModel(rawValue: raw) {
+        if let raw = sttRaw, let model = STTModel(storedValue: raw) {
             config.sttModel = model
         }
         if d.object(forKey: Key.sttLanguage) != nil {
