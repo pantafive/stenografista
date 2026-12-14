@@ -141,10 +141,24 @@ struct ConfigPersistenceTests {
         #expect(loaded.summaryModel == Config.defaultSummaryModel)
     }
 
-    @Test func loadSavedKeepsOfferedSummaryModel() {
+    @Test(arguments: [
+        ("mlx-community/Qwen3-4B-Instruct-2507-4bit", "mlx-community/gemma-4-e4b-it-4bit"),
+        ("mlx-community/Qwen3-14B-4bit", "mlx-community/gemma-4-12B-it-4bit")
+    ])
+    func loadSavedMovesRetiredQwenOntoItsGemmaReplacement(saved: String, expected: String) {
         defer { clearConfigDefaults() }
 
-        let model = "mlx-community/Qwen3-8B-4bit-AWQ"
+        UserDefaults.standard.set(saved, forKey: "summaryModel")
+
+        let loaded = ConfigStore.loadSaved()
+        #expect(loaded.summaryModel == expected)
+        #expect(UserDefaults.standard.string(forKey: "summaryModel") == expected)
+    }
+
+    @Test(arguments: Config.summaryModelChoices.map(\.id))
+    func loadSavedKeepsOfferedSummaryModel(model: String) {
+        defer { clearConfigDefaults() }
+
         UserDefaults.standard.set(model, forKey: "summaryModel")
 
         let loaded = ConfigStore.loadSaved()

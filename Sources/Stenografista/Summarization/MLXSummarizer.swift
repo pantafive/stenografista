@@ -17,7 +17,7 @@ public final class MLXSummarizer: SummaryEngine, @unchecked Sendable {
 
     private func log(_ message: String) { Log.info(message, tag: "MLX") }
 
-    public init(modelID: String = "mlx-community/Qwen3-4B-Instruct-2507-4bit") {
+    public init(modelID: String = Config.defaultSummaryModel) {
         self.modelID = modelID
     }
 
@@ -41,10 +41,8 @@ public final class MLXSummarizer: SummaryEngine, @unchecked Sendable {
     public func generate(transcript _: String, systemPrompt: String, userPrompt: String,
                          maxTokens: Int, temperature: Float, repetitionPenalty: Float) async throws -> SummaryGeneration {
         let container = try await loadContainer()
-        let context: [String: any Sendable]? = Self.isQwenModel(modelID)
-            ? ["enable_thinking": false] : nil
         let session = ChatSession(container, instructions: systemPrompt,
-                                  additionalContext: context)
+                                  additionalContext: Self.templateContext(for: modelID))
         var params = GenerateParameters(
             maxTokens: maxTokens,
             kvBits: 4,
@@ -69,7 +67,7 @@ public final class MLXSummarizer: SummaryEngine, @unchecked Sendable {
             }
         }
         return SummaryGeneration(
-            text: Self.stripThinkingTokens(response),
+            text: Self.cleanResponse(response, modelID: modelID),
             truncated: Self.hitTokenCap(reportedLength: reportedLength, generated: generated, maxTokens: maxTokens),
             tokens: generated, maxTokens: maxTokens, engineStop: engineStop
         )
@@ -77,6 +75,22 @@ public final class MLXSummarizer: SummaryEngine, @unchecked Sendable {
 
     static func hitTokenCap(reportedLength: Bool, generated: Int, maxTokens: Int) -> Bool {
         reportedLength || (maxTokens > 0 && generated >= maxTokens)
+    }
+
+    static func templateContext(for modelID: String) -> [String: any Sendable]? {
+        isQwenModel(modelID) ? ["enable_thinking": false] : nil
+    }
+
+    static func cleanResponse(_ text: String, modelID: String) -> String {
+        if isQwenModel(modelID) { return stripThinkingTokens(text) }
+        return stripLeadingChannel(text).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func stripLeadingChannel(_ text: String) -> String {
+        let closed = text.replacingOccurrences(
+            of: "^\\s*<\\|channel>[\\s\\S]*?<channel\\|>", with: "", options: .regularExpression)
+        guard closed == text else { return closed }
+        return text.replacingOccurrences(of: "^\\s*<\\|channel>[\\s\\S]*$", with: "", options: .regularExpression)
     }
 
     static func stripThinkingTokens(_ text: String) -> String {

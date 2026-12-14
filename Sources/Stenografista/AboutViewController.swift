@@ -172,6 +172,16 @@ IN THE SOFTWARE.
         )
 
         result.append(NSAttributedString(string: "\n\n"))
+        append(title: "Gemma 4", badge: "Apache 2.0")
+        appendBody("Copyright (c) Google LLC.\n")
+        appendBody(
+            "Licensed under the Apache License, Version 2.0 (the \"License\"); "
+                + "you may not use this file except in compliance with the License. "
+                + "You may obtain a copy of the License at "
+                + "http://www.apache.org/licenses/LICENSE-2.0"
+        )
+
+        result.append(NSAttributedString(string: "\n\n"))
         append(title: "NVIDIA Parakeet", badge: "CC-BY-4.0")
         appendBody("Speech recognition powered by NVIDIA Parakeet, licensed under Creative Commons Attribution 4.0 International.")
         appendLink("https://creativecommons.org/licenses/by/4.0/")

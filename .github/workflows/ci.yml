@@ -63,7 +63,6 @@ jobs:
         with:
           path: .build
           key: spm-${{ runner.os }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
       # An exact cache hit already holds the checkouts pinned by Package.resolved.
       - name: Resolve packages
         if: steps.changes.outputs.code && steps.spm.outputs.cache-hit != 'true'

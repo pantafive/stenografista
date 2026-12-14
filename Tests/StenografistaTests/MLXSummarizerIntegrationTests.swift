@@ -103,6 +103,30 @@ func mlxSummarizerRetryAfterFailure() async {
     #expect(result == input)
 }
 
+// MARK: - Model Family
+
+@Test func onlyQwenGetsThinkingSwitchInTemplate() {
+    let qwen = MLXSummarizer.templateContext(for: "mlx-community/Qwen3-8B-4bit-AWQ")
+    #expect(qwen?["enable_thinking"] as? Bool == false)
+    #expect(MLXSummarizer.templateContext(for: "mlx-community/gemma-4-e4b-it-4bit") == nil)
+    #expect(MLXSummarizer.templateContext(for: "mlx-community/gemma-4-12B-it-4bit") == nil)
+}
+
+@Test func gemmaResponseKeepsLinesThatLookLikeReasoning() {
+    let response = "\nFirst, the team agreed on the release date.\nLet's note that QA signed off.\n"
+    #expect(MLXSummarizer.cleanResponse(response, modelID: "mlx-community/gemma-4-e4b-it-4bit")
+        == "First, the team agreed on the release date.\nLet's note that QA signed off.")
+    #expect(MLXSummarizer.cleanResponse("<think>x</think>Итог.", modelID: "mlx-community/Qwen3-8B-4bit-AWQ") == "Итог.")
+}
+
+@Test func gemmaResponseDropsLeadingThoughtChannel() {
+    let id = "mlx-community/gemma-4-12B-it-4bit"
+    #expect(MLXSummarizer.cleanResponse("<|channel>thought\nPlan the answer.<channel|>Команда договорилась.", modelID: id)
+        == "Команда договорилась.")
+    #expect(MLXSummarizer.cleanResponse("\n<|channel>thought\nPlan the answer, then", modelID: id) == "")
+    #expect(MLXSummarizer.cleanResponse("Итог.\n<|channel>x<channel|>", modelID: id) == "Итог.\n<|channel>x<channel|>")
+}
+
 // MARK: - Helpers
 
 private func isAppleSilicon() -> Bool {

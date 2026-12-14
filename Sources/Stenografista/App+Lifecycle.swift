@@ -13,6 +13,7 @@ extension App {
 
         if !UserDefaults.standard.bool(forKey: "didCleanOrphanedModelCachesV2") {
             let summaryModelIDs = Config.summaryModelChoices.map { $0.id }
+                + Config.retiredSummaryModelReplacements.keys.sorted()
             DispatchQueue.global(qos: .utility).async {
                 MLXSummarizer.cleanUpOrphanedModelCaches(modelIDs: summaryModelIDs)
                 UserDefaults.standard.set(true, forKey: "didCleanOrphanedModelCachesV2")

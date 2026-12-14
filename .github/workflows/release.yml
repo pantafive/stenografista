@@ -77,7 +77,6 @@ jobs:
         with:
           path: .build
           key: spm-release-${{ runner.os }}-${{ steps.toolchain.outputs.xcode }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-release-${{ runner.os }}-
 
       - name: Signing keychain
         if: env.BUILD == 'true'
