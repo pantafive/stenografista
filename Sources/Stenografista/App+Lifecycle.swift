@@ -11,6 +11,10 @@ extension App {
 
         pipeline?.start(config: _config)
 
+        if let notice = ConfigStore.takeSTTModelMigrationNotice() {
+            errorReporter.notify(title: notice.title, body: notice.body)
+        }
+
         if !UserDefaults.standard.bool(forKey: "didCleanOrphanedModelCachesV2") {
             let summaryModelIDs = Config.summaryModelChoices.map { $0.id }
                 + Config.retiredSummaryModelReplacements.keys.sorted()

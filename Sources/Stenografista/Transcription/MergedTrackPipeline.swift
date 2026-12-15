@@ -119,6 +119,11 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
                 onProgress?(.transcribingPercent(percent))
             }
         }
+        if let gigaamMLX = speechRecognizer as? GigaAMMLXSpeechRecognizer {
+            gigaamMLX.onPercentProgress = { percent in
+                onProgress?(.transcribingPercent(percent))
+            }
+        }
 
         let (mixFiltered, mixMap) = try await applyVAD(samples: mixSamples, sampleRate: sttSampleRate, label: "mix")
 

@@ -111,8 +111,8 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
             "system=\(systemSamples.count) samples (\(sysStatus))", tag: "SeparatePipeline")
 
         if let gigaamMLX = speechRecognizer as? GigaAMMLXSpeechRecognizer {
-            gigaamMLX.onChunkProgress = { chunk, total in
-                onProgress?(.transcribingChunk(chunk: chunk, of: total))
+            gigaamMLX.onPercentProgress = { percent in
+                onProgress?(.transcribingPercent(percent))
             }
         }
         if let whisperKit = speechRecognizer as? WhisperKitSpeechRecognizer {

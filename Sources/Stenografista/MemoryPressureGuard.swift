@@ -8,6 +8,13 @@ public enum MemoryPressureGuard {
 
     public static let transcriptionMinimumBytes: UInt64 = 2_000_000_000
 
+    /// GigaAM Multilingual v2 peaked at 5.4–7.2 GB of process memory on 11–35 minute calls.
+    static let gigaAMTranscriptionMinimumBytes: UInt64 = 5_500_000_000
+
+    public static func transcriptionMinimumBytes(for model: STTModel) -> UInt64 {
+        model == .gigaam ? gigaAMTranscriptionMinimumBytes : transcriptionMinimumBytes
+    }
+
     public static let summarizationMinimumBytes: UInt64 = 1_500_000_000
 
     static let summaryModelMinimumBytes: [String: UInt64] = [

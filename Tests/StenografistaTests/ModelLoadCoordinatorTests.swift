@@ -47,6 +47,21 @@ struct ModelLoadCoordinatorTests {
         #expect(attempts.value == 3)
     }
 
+    @Test func stopsAtTheFirstNonRetryableFailure() async throws {
+        let attempts = Counter()
+        await #expect(throws: ModelLoadCoordinator.LoadError.self) {
+            try await ModelLoadCoordinator.run(
+                "disk-full", stallTimeout: .seconds(2), maxAttempts: 3, backoff: .milliseconds(10),
+                isRetryable: { _ in false },
+                operation: { _ in
+                    _ = attempts.increment()
+                    throw TestError.transient
+                }
+            )
+        }
+        #expect(attempts.value == 1)
+    }
+
     @Test func progressiveLoadIsNotKilledByStallTimeout() async throws {
         let value = try await ModelLoadCoordinator.run(
             "slow-progress", stallTimeout: .milliseconds(300), maxAttempts: 1
