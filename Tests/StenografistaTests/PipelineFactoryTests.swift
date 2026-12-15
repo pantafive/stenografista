@@ -26,3 +26,13 @@ import Testing
 @Test func makeSummarizerIfEnabled_summariesOn_buildsSummarizer() {
     #expect(PostRecordingPipeline.makeSummarizerIfEnabled(config: Config(summaryEnabled: true)) != nil)
 }
+
+@Test func makePipeline_gigaAM_recognizesTheChosenLanguage() throws {
+    for (chosen, hint) in [("ru", "ru-en"), ("de", "de")] {
+        let pipeline = PostRecordingPipeline.makePipeline(
+            config: Config(sttModel: .gigaam, sttLanguage: chosen), hostVoiceprint: nil, diarizer: nil)
+        let recognizer = try #require(
+            (pipeline as? SeparateTracksPipeline)?.speechRecognizer as? GigaAMMLXSpeechRecognizer)
+        #expect(recognizer.languageHint == hint)
+    }
+}

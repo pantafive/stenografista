@@ -125,16 +125,16 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
             }
         }
 
-        let (mixFiltered, mixMap) = try await applyVAD(samples: mixSamples, sampleRate: sttSampleRate, label: "mix")
+        let mix = try await applyVAD(samples: mixSamples, sampleRate: sttSampleRate, label: "mix")
 
         onProgress?(.transcribing(track: 1, of: 1))
-        let audioDuration = Double(mixFiltered.count) / Double(sttSampleRate)
+        let audioDuration = Double(mix.samples.count) / Double(sttSampleRate)
         Log.info("Transcribing mix track (\(String(format: "%.1f", audioDuration))s)...", tag: "MergedPipeline")
         let rawWords = try await TranscriptionUtils.transcribeWithTimeout(
-            recognizer: speechRecognizer, samples: mixFiltered,
-            sampleRate: sttSampleRate, audioDuration: audioDuration, label: "mix"
+            recognizer: speechRecognizer, samples: mix.samples, sampleRate: sttSampleRate,
+            speechRanges: mix.speechRanges, audioDuration: audioDuration, label: "mix"
         )
-        let remappedWords = vad?.remapTimestamps(rawWords, map: mixMap, sampleRate: sttSampleRate) ?? rawWords
+        let remappedWords = vad?.remapTimestamps(rawWords, map: mix.segmentMap, sampleRate: sttSampleRate) ?? rawWords
         var words = TranscriptCleaner.cleanAndLog(remappedWords, tag: "MergedPipeline")
         Log.info("STT complete: \(words.count) words", tag: "MergedPipeline")
 
@@ -691,14 +691,9 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
         samples: [Float],
         sampleRate: Int,
         label _: String
-    ) async throws -> ([Float], [VoiceActivityDetector.SegmentMap]) {
+    ) async throws -> VoiceActivityDetector.Compaction {
         guard let vad else {
-            let totalDuration = Double(samples.count) / Double(sampleRate)
-            let identity = VoiceActivityDetector.SegmentMap(
-                compactStart: 0, compactEnd: samples.count,
-                originalStartTime: 0.0, originalEndTime: totalDuration
-            )
-            return (samples, [identity])
+            return VoiceActivityDetector.passthrough(samples: samples, sampleRate: sampleRate)
         }
         return try await vad.filter(samples: samples, sampleRate: sampleRate)
     }

@@ -6,11 +6,11 @@ public struct SidebarStatus: Equatable {
     }
 
     public enum Action: Equatable {
-        case recordNow, record, ignore, stop, discard, openPrivacySettings, showErrors
+        case recordNow, record, ignore, stop, discard, openPrivacySettings, showErrors, dismissNotice
 
         public var isDecision: Bool {
             switch self {
-            case .recordNow, .record, .ignore, .stop, .discard: return true
+            case .recordNow, .record, .ignore, .stop, .discard, .dismissNotice: return true
             case .openPrivacySettings, .showErrors: return false
             }
         }
@@ -126,6 +126,9 @@ public struct SidebarStatus: Equatable {
                               detail: first.message, actions: [.showErrors, .recordNow])
             status.badge = status.trailing
             return status
+        }
+        if let notice = s.notice {
+            return Self(tone: .neutral, title: notice.title, detail: notice.body, actions: [.dismissNotice, .recordNow])
         }
         var status = Self(tone: .listening, title: "Waiting for calls",
                           detail: s.lastDecision?.menuTitle() ?? idleHint, actions: [.recordNow])

@@ -17,6 +17,7 @@ public enum TranscriptionUtils {
         recognizer: SpeechRecognizer,
         samples: [Float],
         sampleRate: Int,
+        speechRanges: [Range<TimeInterval>]? = nil,
         audioDuration: Double,
         label: String
     ) async throws -> [TranscriptionWord] {
@@ -24,7 +25,7 @@ public enum TranscriptionUtils {
 
         return try await withThrowingTaskGroup(of: [TranscriptionWord].self) { group in
             group.addTask {
-                try await recognizer.transcribe(samples, sampleRate: sampleRate)
+                try await recognizer.transcribe(samples, sampleRate: sampleRate, speechRanges: speechRanges)
             }
 
             group.addTask {

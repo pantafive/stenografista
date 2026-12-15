@@ -38,6 +38,38 @@ struct SeparateTracksPipelineTests {
         #expect(result.speakers.contains("Unknown"))
     }
 
+    @Test(.timeLimit(.minutes(1))) func unfilteredAudioLeavesSegmentationToTheRecognizer() async throws {
+        let recognizer = MockSpeechRecognizer()
+        let extractor = MockTrackExtractor()
+        extractor.stubbedTracks = [1: [Float](repeating: 0.1, count: 16000), 2: [Float](repeating: 0.1, count: 16000)]
+
+        _ = try await SeparateTracksPipeline(speechRecognizer: recognizer, vad: VoiceActivityDetector())
+            .run(m4aPath: "/tmp/test_ranges.m4a", trackExtractor: extractor, sttSampleRate: 16000)
+        _ = try await SeparateTracksPipeline(speechRecognizer: recognizer)
+            .run(m4aPath: "/tmp/test_ranges.m4a", trackExtractor: extractor, sttSampleRate: 16000)
+
+        #expect(recognizer.receivedSpeechRanges.count == 4)
+        #expect(recognizer.receivedSpeechRanges.allSatisfy { $0 == nil })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func speechRegionsReachTheRecognizer() async throws {
+        let recognizer = MockSpeechRecognizer()
+        let regions: [Range<TimeInterval>] = [0..<4.5, 4.5..<37.5]
+        _ = try await TranscriptionUtils.transcribeWithTimeout(
+            recognizer: recognizer, samples: [Float](repeating: 0.1, count: 600_000), sampleRate: 16000,
+            speechRanges: regions, audioDuration: 37.5, label: "mic"
+        )
+        #expect(recognizer.receivedSpeechRanges == [regions])
+    }
+
+    @Test func speechRegionsAreSecondsOfTheCompactedTrack() {
+        let map = [
+            VoiceActivityDetector.SegmentMap(compactStart: 0, compactEnd: 72000, originalStartTime: 3, originalEndTime: 7.5),
+            VoiceActivityDetector.SegmentMap(compactStart: 72000, compactEnd: 600_000, originalStartTime: 9, originalEndTime: 42)
+        ]
+        #expect(VoiceActivityDetector.speechRanges(map, sampleRate: 16000) == [0..<4.5, 4.5..<37.5])
+    }
+
     @Test(.timeLimit(.minutes(1))) func speakerLabels_micIsYou_systemIsThem() async throws {
         let recognizer = MockSpeechRecognizer()
         let extractor = MockTrackExtractor()

@@ -791,6 +791,7 @@ extension StatusBarController: StatusItemActions {
         case .discard: discardRecording()
         case .openPrivacySettings: openPrivacySettings()
         case .showErrors: showErrors(card.errors, from: sender)
+        case .dismissNotice: app.dismissNotice()
         }
     }
 

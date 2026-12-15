@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 @testable import Stenografista
 import Testing
@@ -9,7 +10,7 @@ private func clearConfigDefaults() {
         "sttModel", "sttEngine", "sttLanguage",
         "summaryPrompt", "summaryCustomPrompt", "summaryModel", "summaryLanguage",
         "summaryQuality", "preventSleepWhileProcessing", "preciseWordTiming", "summaryEnabled",
-        "sttModelMigrationNotice"
+        "sttModelMigrationNotice", "sttModelMigrationNotified"
     ] {
         d.removeObject(forKey: key)
     }
@@ -38,6 +39,31 @@ private func clearConfigDefaults() {
     #expect(STTModel(storedValue: "gigaam-multilingual-v2") == .gigaam)
     #expect(STTModel(storedValue: "parakeet") == .parakeet)
     #expect(STTModel(storedValue: "invalid") == nil)
+}
+
+@Test func gigaAMNeedsSixteenGigabytes() {
+    #expect(STTModel.gigaam.runs(onPhysicalMemory: 16 << 30))
+    #expect(!STTModel.gigaam.runs(onPhysicalMemory: 8 << 30))
+    #expect(STTModel.gigaam.unsupportedReason(physicalMemory: 8 << 30)?.contains("16 GB") == true)
+    #expect(STTModel.gigaam.unsupportedReason(physicalMemory: 16 << 30) == nil)
+    #expect(STTModel.allCases.filter { $0 != .gigaam }.allSatisfy { $0.runs(onPhysicalMemory: 8 << 30) })
+}
+
+@MainActor @Test func modelPopupDisablesGigaAMOnSmallMacs() throws {
+    for (memory, enabled) in [(UInt64(8) << 30, false), (UInt64(16) << 30, true)] {
+        let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+        for model in STTModel.allCases {
+            popup.addItem(withTitle: model.displayName)
+            popup.lastItem?.representedObject = model.rawValue
+        }
+        STTModelPopup.disableUnsupported(in: popup, physicalMemory: memory)
+        #expect(!popup.autoenablesItems)
+        let gigaam = try #require(popup.itemArray.first { $0.representedObject as? String == STTModel.gigaam.rawValue })
+        #expect(gigaam.isEnabled == enabled)
+        #expect(gigaam.title.contains("16 GB") == !enabled)
+        let others = popup.itemArray.filter { $0 !== gigaam }
+        #expect(others.allSatisfy { $0.isEnabled })
+    }
 }
 
 @Test func recordingsKeepTheirGigaAMVersionName() {
@@ -98,9 +124,11 @@ struct ConfigPersistenceTests {
         UserDefaults.standard.set("gigaam-v3", forKey: "sttModel")
         #expect(ConfigStore.loadSaved(physicalMemory: 32 << 30).sttModel == .gigaam)
         #expect(UserDefaults.standard.string(forKey: "sttModel") == "gigaam-multilingual-v2")
-        let notice = try #require(ConfigStore.takeSTTModelMigrationNotice())
+        let notice = try #require(ConfigStore.sttModelMigrationNotice())
         #expect(notice.body.contains(STTModel.gigaam.displayName))
-        #expect(ConfigStore.takeSTTModelMigrationNotice() == nil)
+        #expect(ConfigStore.sttModelMigrationNotice() == notice)
+        ConfigStore.dismissSTTModelMigrationNotice()
+        #expect(ConfigStore.sttModelMigrationNotice() == nil)
     }
 
     @Test func savedGigaAMv3ChoiceMovesToParakeetOnSmallMacs() throws {
@@ -109,9 +137,8 @@ struct ConfigPersistenceTests {
         UserDefaults.standard.set("gigaam-v3", forKey: "sttModel")
         #expect(ConfigStore.loadSaved(physicalMemory: 8 << 30).sttModel == .parakeet)
         #expect(UserDefaults.standard.string(forKey: "sttModel") == "parakeet")
-        let notice = try #require(ConfigStore.takeSTTModelMigrationNotice())
+        let notice = try #require(ConfigStore.sttModelMigrationNotice())
         #expect(notice.body.contains(STTModel.parakeet.displayName) && notice.body.contains("16 GB"))
-        #expect(ConfigStore.takeSTTModelMigrationNotice() == nil)
     }
 
     @Test func currentChoiceLeavesNoMigrationNotice() {
@@ -119,7 +146,19 @@ struct ConfigPersistenceTests {
 
         UserDefaults.standard.set("gigaam-multilingual-v2", forKey: "sttModel")
         #expect(ConfigStore.loadSaved(physicalMemory: 8 << 30).sttModel == .gigaam)
-        #expect(ConfigStore.takeSTTModelMigrationNotice() == nil)
+        #expect(ConfigStore.sttModelMigrationNotice() == nil)
+    }
+
+    @Test func migrationNoticeSendsOneSystemNotificationUntilDismissed() {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("gigaam-v3", forKey: "sttModel")
+        _ = ConfigStore.loadSaved(physicalMemory: 32 << 30)
+        #expect(ConfigStore.markSTTModelMigrationNotified())
+        #expect(!ConfigStore.markSTTModelMigrationNotified())
+        #expect(ConfigStore.sttModelMigrationNotice() != nil)
+        ConfigStore.dismissSTTModelMigrationNotice()
+        #expect(ConfigStore.markSTTModelMigrationNotified())
     }
 
     @Test func loadSavedReturnsDefaultsWhenEmpty() {

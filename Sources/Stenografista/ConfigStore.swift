@@ -7,6 +7,7 @@ public enum ConfigStore {
         static let outputDirectory = "outputDirectory"
         static let sttModel = "sttModel"
         static let sttModelMigrationNotice = "sttModelMigrationNotice"
+        static let sttModelMigrationNotified = "sttModelMigrationNotified"
         static let sttLanguage = "sttLanguage"
         static let preciseWordTiming = "preciseWordTiming"
         static let summaryEnabled = "summaryEnabled"
@@ -161,13 +162,24 @@ public enum ConfigStore {
         return model
     }
 
-    /// The one-time note about the model that replaced the retired GigaAM v3, cleared once taken.
-    public static func takeSTTModelMigrationNotice() -> (title: String, body: String)? {
-        guard let raw = defaults.string(forKey: Key.sttModelMigrationNotice) else { return nil }
-        defaults.removeObject(forKey: Key.sttModelMigrationNotice)
-        guard let model = STTModel(rawValue: raw) else { return nil }
+    /// The note about the model that replaced the retired GigaAM v3, kept until the user dismisses it.
+    public static func sttModelMigrationNotice() -> AppNotice? {
+        guard let raw = defaults.string(forKey: Key.sttModelMigrationNotice),
+              let model = STTModel(rawValue: raw) else { return nil }
         let reason = model == .gigaam ? "" : " GigaAM Multilingual v2 needs a Mac with at least 16 GB of memory."
-        return ("Speech model changed",
-                "GigaAM v3 is retired. Recordings are now transcribed with \(model.displayName).\(reason)")
+        return AppNotice(title: "Speech model changed",
+                         body: "GigaAM v3 is retired. Recordings are now transcribed with \(model.displayName).\(reason)")
+    }
+
+    /// True the first time it is called for a notice, so the system notification is sent once.
+    public static func markSTTModelMigrationNotified() -> Bool {
+        guard !defaults.bool(forKey: Key.sttModelMigrationNotified) else { return false }
+        defaults.set(true, forKey: Key.sttModelMigrationNotified)
+        return true
+    }
+
+    public static func dismissSTTModelMigrationNotice() {
+        defaults.removeObject(forKey: Key.sttModelMigrationNotice)
+        defaults.removeObject(forKey: Key.sttModelMigrationNotified)
     }
 }

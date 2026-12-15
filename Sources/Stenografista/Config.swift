@@ -25,6 +25,15 @@ public enum STTModel: String, CaseIterable {
         physicalMemory >= gigaAMMinimumPhysicalMemory ? .gigaam : .parakeet
     }
 
+    public func runs(onPhysicalMemory physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Bool {
+        self != .gigaam || physicalMemory >= Self.gigaAMMinimumPhysicalMemory
+    }
+
+    /// Why this Mac cannot run the model, nil when it can.
+    public func unsupportedReason(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> String? {
+        runs(onPhysicalMemory: physicalMemory) ? nil : "\(displayName) needs a Mac with at least 16 GB of memory."
+    }
+
     /// The display name of a model a recording was transcribed with, including models no longer offered.
     public static func displayName(stored: String) -> String {
         if stored == retiredGigaAM { return "GigaAM v3" }

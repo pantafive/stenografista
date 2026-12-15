@@ -41,6 +41,21 @@ struct SidebarStatusTests {
         #expect(status.prominent == nil)
     }
 
+    @Test func idleShowsNoticeUntilDismissed() {
+        var idle = state(.idle)
+        idle.notice = AppNotice(title: "Speech model changed", body: "GigaAM v3 is retired.")
+        let status = SidebarStatus.make(idle)
+        #expect(status.title == "Speech model changed")
+        #expect(status.detail == "GigaAM v3 is retired.")
+        #expect(status.showsText)
+        #expect(status.inlineActions == [.dismissNotice, .recordNow])
+        #expect(status.primary == .recordNow)
+
+        var failing = state(.idle, errors: [AppError(kind: .transcriptionFailed, message: "x")])
+        failing.notice = idle.notice
+        #expect(SidebarStatus.make(failing).title == AppErrorKind.transcriptionFailed.displayName)
+    }
+
     @Test func listeningShowsLastDecision() {
         let decision = AutoRecordDecision(text: "mic held by Voice Memos, excluded app")
         #expect(SidebarStatus.make(state(.idle, decision: decision)).detail == decision.menuTitle())

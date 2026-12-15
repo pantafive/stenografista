@@ -730,6 +730,7 @@ public final class MCPServer: @unchecked Sendable {
             let valid = STTModel.allCases.map { $0.rawValue }.joined(separator: ", ")
             return ("Invalid model. Valid models: \(valid)", true)
         }
+        if let reason = model.unsupportedReason() { return (reason, true) }
         let modelRaw = model.rawValue
         let language = args["language"] as? String
 

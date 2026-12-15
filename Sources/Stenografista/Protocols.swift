@@ -23,6 +23,13 @@ public struct AppState {
     public var recordingAppName: String?
     public var isHoldingAfterMicRelease = false
     public var processingPath: String?
+    public var notice: AppNotice?
+}
+
+/// A one-time message shown in the app until dismissed, so it is seen when system notifications are off.
+public struct AppNotice: Equatable, Sendable {
+    public let title: String
+    public let body: String
 }
 
 // MARK: - Recording Session Factory

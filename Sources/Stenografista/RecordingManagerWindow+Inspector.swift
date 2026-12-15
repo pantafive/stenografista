@@ -265,7 +265,8 @@ extension RecordingManagerWindow {
     @objc func retranscribe() {
         guard let item = selectedItem, item.hasAudio, let window, window.attachedSheet == nil else { return }
         let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: item.mergedPath))
-        let model = meta?.stt.flatMap { STTModel(storedValue: $0.model)?.rawValue } ?? cachedConfig.sttModel.rawValue
+        let stored = meta?.stt.flatMap { STTModel(storedValue: $0.model) } ?? cachedConfig.sttModel
+        let model = (stored.runs() ? stored : .parakeet).rawValue
         let language = meta?.stt?.language ?? cachedConfig.sttLanguage
         let models = STTModel.allCases.map { ($0.displayName, Optional($0.rawValue)) }
         presentAgainSheet(
@@ -286,6 +287,7 @@ extension RecordingManagerWindow {
     ) {
         guard let window else { return }
         let modelPopup = Self.popup(models.choices, selected: models.current)
+        STTModelPopup.disableUnsupported(in: modelPopup)
         let languagePopup = Self.popup(languages.choices, selected: languages.current)
         let sheet = AgainSheet(title: title, message: message, rows: [("Model", modelPopup), ("Language", languagePopup)],
                                action: action)

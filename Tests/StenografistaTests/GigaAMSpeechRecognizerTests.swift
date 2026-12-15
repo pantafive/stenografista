@@ -77,7 +77,25 @@ private final class PercentLog: @unchecked Sendable {
     }
 }
 
+@Test func gigaAMRecognizesTheAppSpeechRegions() {
+    let regions: [Range<TimeInterval>] = [0..<4.5, 4.5..<41.2, 41.2..<43]
+    #expect(GigaAMMLXSpeechRecognizer.segmentation(speechRanges: regions) == .ranges(regions))
+    #expect(GigaAMMLXSpeechRecognizer.segmentation(speechRanges: nil) == .voiceActivity())
+}
+
+@Test func gigaAMHintsEnglishOnlyWithRussian() {
+    #expect(GigaAMMLXSpeechRecognizer.languageHint(for: "ru") == "ru-en")
+}
+
+@Test func gigaAMKeepsTheChosenLanguage() {
+    #expect(GigaAMMLXSpeechRecognizer.languageHint(for: "de") == "de")
+    #expect(GigaAMMLXSpeechRecognizer.languageHint(for: "en") == "en")
+    #expect(GigaAMMLXSpeechRecognizer.languageHint(for: nil) == nil)
+    #expect(GigaAMMLXSpeechRecognizer.languageHint(for: "ja") == nil)
+}
+
 @Test func gigaAMDiskAndChecksumFailuresAreNotRetried() {
+    #expect(!GigaAMMLXSpeechRecognizer.isRetryable(GigaAMError(.unsupportedLanguage, "xx")))
     #expect(!GigaAMMLXSpeechRecognizer.isRetryable(GigaAMError(.storageFailed, "disk full")))
     #expect(!GigaAMMLXSpeechRecognizer.isRetryable(GigaAMError(.checksumMismatch, "digest")))
     #expect(GigaAMMLXSpeechRecognizer.isRetryable(GigaAMError(.downloadFailed, "offline")))

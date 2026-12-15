@@ -1,7 +1,7 @@
 import Foundation
 
 public struct SeparateTracksPipeline: TranscriptionPipeline {
-    private let speechRecognizer: SpeechRecognizer
+    let speechRecognizer: SpeechRecognizer
     private let speakerDiarizer: SpeakerDiarizer?
     private let vad: VoiceActivityDetector?
     private let echoFilter: EchoFilter?
@@ -133,14 +133,15 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         if micHasAudio {
             currentTrack += 1
             onProgress?(.transcribing(track: currentTrack, of: totalTracks))
-            let (micFiltered, micMap) = try await applyVAD(samples: micSamples, sampleRate: sttSampleRate, label: "mic")
-            let audioDuration = Double(micFiltered.count) / Double(sttSampleRate)
+            let micCompaction = try await applyVAD(samples: micSamples, sampleRate: sttSampleRate, label: "mic")
+            let audioDuration = Double(micCompaction.samples.count) / Double(sttSampleRate)
             Log.info("Transcribing mic track (\(String(format: "%.1f", audioDuration))s)...", tag: "SeparatePipeline")
             let rawMicResult = try await TranscriptionUtils.transcribeWithTimeout(
-                recognizer: speechRecognizer, samples: micFiltered,
-                sampleRate: sttSampleRate, audioDuration: audioDuration, label: "mic"
+                recognizer: speechRecognizer, samples: micCompaction.samples, sampleRate: sttSampleRate,
+                speechRanges: micCompaction.speechRanges, audioDuration: audioDuration, label: "mic"
             )
-            let remappedMic = vad?.remapTimestamps(rawMicResult, map: micMap, sampleRate: sttSampleRate) ?? rawMicResult
+            let remappedMic = vad?.remapTimestamps(rawMicResult, map: micCompaction.segmentMap, sampleRate: sttSampleRate)
+                ?? rawMicResult
             let cleanedMic = TranscriptCleaner.cleanAndLog(remappedMic, tag: "SeparatePipeline/mic")
             micResult = TranscriptionUtils.filterSilenceHallucinations(
                 words: cleanedMic, samples: micSamples, sampleRate: sttSampleRate
@@ -154,14 +155,15 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         if systemHasAudio {
             currentTrack += 1
             onProgress?(.transcribing(track: currentTrack, of: totalTracks))
-            let (sysFiltered, sysMap) = try await applyVAD(samples: systemSamples, sampleRate: sttSampleRate, label: "system")
-            let audioDuration = Double(sysFiltered.count) / Double(sttSampleRate)
+            let sysCompaction = try await applyVAD(samples: systemSamples, sampleRate: sttSampleRate, label: "system")
+            let audioDuration = Double(sysCompaction.samples.count) / Double(sttSampleRate)
             Log.info("Transcribing system track (\(String(format: "%.1f", audioDuration))s)...", tag: "SeparatePipeline")
             let rawSysResult = try await TranscriptionUtils.transcribeWithTimeout(
-                recognizer: speechRecognizer, samples: sysFiltered,
-                sampleRate: sttSampleRate, audioDuration: audioDuration, label: "system"
+                recognizer: speechRecognizer, samples: sysCompaction.samples, sampleRate: sttSampleRate,
+                speechRanges: sysCompaction.speechRanges, audioDuration: audioDuration, label: "system"
             )
-            let remappedSys = vad?.remapTimestamps(rawSysResult, map: sysMap, sampleRate: sttSampleRate) ?? rawSysResult
+            let remappedSys = vad?.remapTimestamps(rawSysResult, map: sysCompaction.segmentMap, sampleRate: sttSampleRate)
+                ?? rawSysResult
             let cleanedSys = TranscriptCleaner.cleanAndLog(remappedSys, tag: "SeparatePipeline/system")
             systemResult = TranscriptionUtils.filterSilenceHallucinations(
                 words: cleanedSys, samples: systemSamples, sampleRate: sttSampleRate
@@ -408,14 +410,9 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         samples: [Float],
         sampleRate: Int,
         label _: String
-    ) async throws -> ([Float], [VoiceActivityDetector.SegmentMap]) {
+    ) async throws -> VoiceActivityDetector.Compaction {
         guard let vad else {
-            let totalDuration = Double(samples.count) / Double(sampleRate)
-            let identity = VoiceActivityDetector.SegmentMap(
-                compactStart: 0, compactEnd: samples.count,
-                originalStartTime: 0.0, originalEndTime: totalDuration
-            )
-            return (samples, [identity])
+            return VoiceActivityDetector.passthrough(samples: samples, sampleRate: sampleRate)
         }
         return try await vad.filter(samples: samples, sampleRate: sampleRate)
     }

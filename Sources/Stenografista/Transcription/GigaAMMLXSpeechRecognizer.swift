@@ -4,10 +4,24 @@ import GigaAM
 public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
     public static let defaultModel: GigaAMModel = .multilingualV2RNNT
 
+    /// The languages GigaAM Multilingual v2 knows, from its `gigaam.json`.
+    static let modelLanguages: Set<String> = [
+        "ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy",
+        "ro", "tk", "az", "tg", "de", "it", "nl", "pl", "pt", "tt"
+    ]
+
+    /// Russian calls carry English terms. `nil`, for Auto-detect or a language the model does not know,
+    /// leaves the language to the model.
+    static func languageHint(for language: String?) -> String? {
+        guard let language, modelLanguages.contains(language) else { return nil }
+        return language == "ru" ? "ru-en" : language
+    }
+
     private let modelSampleRate = 16000
 
     private let gigaAMModel: GigaAMModel
     private let store: ModelStore
+    let languageHint: String?
     private let retireLegacyCache: () -> Void
     private var transcriber: GigaAM.Transcriber?
     private let lock = NSLock()
@@ -18,10 +32,12 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
     public init(
         model: GigaAMModel = GigaAMMLXSpeechRecognizer.defaultModel,
         store: ModelStore = .default,
+        language: String? = nil,
         retireLegacyCache: (() -> Void)? = nil
     ) {
         self.gigaAMModel = model
         self.store = store
+        self.languageHint = Self.languageHint(for: language)
         self.retireLegacyCache = retireLegacyCache ?? { ModelMaintenance.deleteLegacyGigaAMCache() }
     }
 
@@ -29,6 +45,7 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
         MLXMemoryLimits.apply()
         let model = gigaAMModel
         let store = store
+        let languageHint = languageHint
         let unreadable = InvalidModelCount()
         let loaded = try await ModelLoadCoordinator.run("gigaam-asr", isRetryable: Self.isRetryable) { heartbeat in
             try await Self.mapCancellation {
@@ -45,7 +62,7 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
                 }
                 heartbeat()
                 do {
-                    return try await GigaAM.Transcriber(model: model, store: store)
+                    return try await GigaAM.Transcriber(model: model, store: store, language: languageHint)
                 } catch let error as GigaAMError where error.code == .invalidModel {
                     // A read can fail transiently under memory pressure; a model that fails twice is damaged,
                     // for example by a cache cleaner, and the next attempt downloads it again.
@@ -63,6 +80,12 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
     }
 
     public func transcribe(_ samples: [Float], sampleRate: Int) async throws -> [TranscriptionWord] {
+        try await transcribe(samples, sampleRate: sampleRate, speechRanges: nil)
+    }
+
+    public func transcribe(
+        _ samples: [Float], sampleRate: Int, speechRanges: [Range<TimeInterval>]?
+    ) async throws -> [TranscriptionWord] {
         let loaded: GigaAM.Transcriber = try lock.withLock {
             guard let t = transcriber else { throw GigaAMMLXError.modelsNotLoaded }
             return t
@@ -79,11 +102,10 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
         let report = onPercentProgress
         let tracker = ProgressTracker()
         let start = CFAbsoluteTimeGetCurrent()
+        let segmentation = Self.segmentation(speechRanges: speechRanges)
         let transcript = try await Self.mapCancellation {
-            // The app has already cut silence out; one pass over a window of several utterances drops words,
-            // so even audio shorter than 30 s is split at the pauses left between them.
             try await loaded.transcribe(
-                samples: samples, sampleRate: Double(self.modelSampleRate), segmentation: .voiceActivity()
+                samples: samples, sampleRate: Double(self.modelSampleRate), segmentation: segmentation
             ) { progress in
                 let pct = Int(progress.fractionCompleted * 100)
                 if pct != tracker.lastPct {
@@ -109,11 +131,21 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
         lock.withLock { transcriber = nil }
     }
 
-    /// Disk and checksum failures repeat on every attempt, and each attempt would download the model from zero.
+    /// The app's speech regions keep words that the library's detector scores as pauses; regions over 30 s are
+    /// split by the library's detector. Without regions, one pass over several utterances drops words, so the
+    /// library's detector splits even short audio.
+    static func segmentation(speechRanges: [Range<TimeInterval>]?) -> Segmentation {
+        guard let speechRanges else { return .voiceActivity() }
+        return .ranges(speechRanges)
+    }
+
+    /// Disk, checksum and language failures repeat on every attempt; a download would also start from zero.
     static func isRetryable(_ error: Error) -> Bool {
         guard let error = error as? GigaAMError else { return true }
-        return error.code != .storageFailed && error.code != .checksumMismatch
+        return !terminalCodes.contains(error.code)
     }
+
+    private static let terminalCodes: Set<GigaAMError.Code> = [.storageFailed, .checksumMismatch, .unsupportedLanguage]
 
     /// The library reports cancellation as a `GigaAMError`; callers here test for `CancellationError`.
     static func mapCancellation<T>(_ body: () async throws -> T) async throws -> T {

@@ -33,18 +33,22 @@ public final class VoiceActivityDetector: @unchecked Sendable {
         public let originalEndTime: Double
     }
 
-    public func filter(
-        samples: [Float],
-        sampleRate: Int
-    ) async throws -> (compactSamples: [Float], segmentMap: [SegmentMap]) {
+    public struct Compaction: Sendable {
+        public let samples: [Float]
+        public let segmentMap: [SegmentMap]
+        /// Where each speech region lies in `samples`, in seconds; nil when the audio passed through unfiltered.
+        public let speechRanges: [Range<TimeInterval>]?
+    }
+
+    public func filter(samples: [Float], sampleRate: Int) async throws -> Compaction {
         precondition(sampleRate == 16000, "VoiceActivityDetector requires 16kHz input, got \(sampleRate)Hz")
         guard let mgr = lock.withLock({ vadManager }) else {
             Log.info("VAD model not loaded — passing audio through unfiltered", tag: "VAD")
-            return makeIdentityResult(samples: samples, sampleRate: sampleRate)
+            return Self.passthrough(samples: samples, sampleRate: sampleRate)
         }
 
         guard !samples.isEmpty else {
-            return (compactSamples: [], segmentMap: [])
+            return Compaction(samples: [], segmentMap: [], speechRanges: [])
         }
 
         let segConfig = VadSegmentationConfig(
@@ -58,7 +62,7 @@ public final class VoiceActivityDetector: @unchecked Sendable {
 
         guard !segments.isEmpty else {
             Log.info("VAD: no speech segments detected — passing audio through unfiltered", tag: "VAD")
-            return makeIdentityResult(samples: samples, sampleRate: sampleRate)
+            return Self.passthrough(samples: samples, sampleRate: sampleRate)
         }
 
         let totalDuration = Double(samples.count) / Double(sampleRate)
@@ -94,10 +98,15 @@ public final class VoiceActivityDetector: @unchecked Sendable {
         }
 
         if compactSamples.isEmpty {
-            return makeIdentityResult(samples: samples, sampleRate: sampleRate)
+            return Self.passthrough(samples: samples, sampleRate: sampleRate)
         }
 
-        return (compactSamples: compactSamples, segmentMap: segmentMap)
+        return Compaction(samples: compactSamples, segmentMap: segmentMap,
+                          speechRanges: Self.speechRanges(segmentMap, sampleRate: sampleRate))
+    }
+
+    static func speechRanges(_ map: [SegmentMap], sampleRate: Int) -> [Range<TimeInterval>] {
+        map.map { Double($0.compactStart) / Double(sampleRate)..<Double($0.compactEnd) / Double(sampleRate) }
     }
 
     public func remapTimestamps(
@@ -127,7 +136,7 @@ public final class VoiceActivityDetector: @unchecked Sendable {
 
     // MARK: - Private helpers
 
-    private func makeIdentityResult(samples: [Float], sampleRate: Int) -> ([Float], [SegmentMap]) {
+    static func passthrough(samples: [Float], sampleRate: Int) -> Compaction {
         let totalDuration = Double(samples.count) / Double(sampleRate)
         let identity = SegmentMap(
             compactStart: 0,
@@ -135,7 +144,7 @@ public final class VoiceActivityDetector: @unchecked Sendable {
             originalStartTime: 0.0,
             originalEndTime: totalDuration
         )
-        return (compactSamples: samples, segmentMap: [identity])
+        return Compaction(samples: samples, segmentMap: [identity], speechRanges: nil)
     }
 
     private func remapTime(_ compactTime: Double, sampleRate: Int, map: [SegmentMap]) -> Double {

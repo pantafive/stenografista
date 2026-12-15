@@ -1,3 +1,4 @@
+import Foundation
 @testable import Stenografista
 
 final class MockSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
@@ -5,6 +6,7 @@ final class MockSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
     var transcribeCallCount = 0
     var shouldThrow = false
     var stubbedWords: [TranscriptionWord] = []
+    var receivedSpeechRanges: [[Range<TimeInterval>]?] = []
 
     var callResults: [[TranscriptionWord]]?
     private var callIndex = 0
@@ -16,6 +18,13 @@ final class MockSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
     }
 
     func unloadModels() { /* no-op */ }
+
+    func transcribe(
+        _ samples: [Float], sampleRate: Int, speechRanges: [Range<TimeInterval>]?
+    ) async throws -> [TranscriptionWord] {
+        receivedSpeechRanges.append(speechRanges)
+        return try await transcribe(samples, sampleRate: sampleRate)
+    }
 
     // swiftlint:disable:next async_without_await - mock conforming to SpeechRecognizer protocol
     func transcribe(_: [Float], sampleRate _: Int) async throws -> [TranscriptionWord] {
