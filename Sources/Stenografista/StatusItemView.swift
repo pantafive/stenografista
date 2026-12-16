@@ -449,6 +449,7 @@ final class StatusItemView: NSView {
         case .discard: return ""
         case .openPrivacySettings: return "Open System Settings"
         case .showErrors: return "Details\u{2026}"
+        case .dismissNotice: return "OK"
         }
     }
 
@@ -461,6 +462,7 @@ final class StatusItemView: NSView {
         case .discard: return 5
         case .openPrivacySettings: return 6
         case .showErrors: return 7
+        case .dismissNotice: return 8
         }
     }
 }

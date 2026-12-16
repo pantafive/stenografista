@@ -51,6 +51,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var _isMicActive = false
     var _lastDecision: AutoRecordDecision?
     var _recordingAppName: String?
+    var _notice: AppNotice?
     var _isHoldingAfterMicRelease = false
     var _systemAudioTestRunning = false
     let importer = MediaImportCoordinator()
@@ -158,7 +159,8 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             lastDecision: _lastDecision,
             recordingAppName: _state == .recording || _state == .stopping ? _recordingAppName : nil,
             isHoldingAfterMicRelease: _state == .recording && _isHoldingAfterMicRelease,
-            processingPath: pipelineStatus?.isBusy == true ? pipelineStatus?.currentMergedPath : nil
+            processingPath: pipelineStatus?.isBusy == true ? pipelineStatus?.currentMergedPath : nil,
+            notice: _notice
         )
     }
 
@@ -187,6 +189,15 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             guard let self, self._state == .pendingConsent else { return }
             self.log("User approved recording")
             self.handle(.userApproved(triggeringApp))
+        }
+    }
+
+    public func dismissNotice() {
+        queue.async { [weak self] in
+            guard let self, self._notice != nil else { return }
+            ConfigStore.dismissSTTModelMigrationNotice()
+            self._notice = nil
+            self.notifyStateChange()
         }
     }
 

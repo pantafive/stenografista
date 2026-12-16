@@ -32,7 +32,7 @@ let package = Package(
         .package(url: "https://github.com/huggingface/swift-huggingface.git", from: "0.9.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.1.6"),
         .package(url: "https://github.com/soniqo/speech-swift.git", revision: "a64e863213050403e4b2d4deb289282c646fc7f0"),
-        .package(url: "https://github.com/pantafive/gigaam-swift", .upToNextMinor(from: "0.3.0"))
+        .package(url: "https://github.com/pantafive/gigaam-swift", .upToNextMinor(from: "0.4.0"))
     ],
     targets: [
         .target(

@@ -70,10 +70,7 @@ extension PostRecordingPipeline {
     ) async throws -> [VoiceActivityDetector.SegmentMap] {
         let vad = VoiceActivityDetector(threshold: 0.5)
         try await vad.loadModel()
-        let (_, segmentMap) = try await vad.filter(
-            samples: samples, sampleRate: sampleRate
-        )
-        return segmentMap
+        return try await vad.filter(samples: samples, sampleRate: sampleRate).segmentMap
     }
 
     private static func selectBestSegments(

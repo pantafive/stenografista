@@ -208,6 +208,24 @@ import Testing
     #expect(available >= MemoryPressureGuard.transcriptionMinimumBytes)
 }
 
+@Test func availableMemory_leavesFileCachesOutUnderSwap() {
+    // A 32 GB Mac with 4.6 of 6.1 GB swap used and 505,642 file-backed pages, at normal pressure.
+    let available = MemoryPressureGuard.reclaimableAdjustedBytes(
+        freePages: 70266, purgeablePages: 764, inactivePages: 598_006, pageSize: 16384)
+
+    #expect(available == (70266 + 764 + 299_003) * 16384)
+    #expect(available >= MemoryPressureGuard.transcriptionMinimumBytes(for: .gigaam))
+    #expect(available < MemoryPressureGuard.summarizationMinimumBytes(forModel: "mlx-community/gemma-4-12B-it-4bit"))
+}
+
+@Test func memoryPressureStopsWorkWhateverTheCount() {
+    for pressure in [MemoryPressureGuard.PressureLevel.warn, .critical] {
+        #expect(!MemoryPressureGuard.admits(pressure: pressure, availableBytes: .max, requiredBytes: 1))
+    }
+    #expect(MemoryPressureGuard.admits(pressure: .normal, availableBytes: 6_000_000_000,
+                                       requiredBytes: MemoryPressureGuard.transcriptionMinimumBytes(for: .gigaam)))
+}
+
 @Test func bug_memoryBreakdown_reportsReclaimableInactive() {
     let breakdown = MemoryPressureGuard.memoryBreakdown()
     #expect(breakdown.contains("avail="))

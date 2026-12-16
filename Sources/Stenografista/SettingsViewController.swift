@@ -188,6 +188,7 @@ public final class SettingsViewController: NSObject {
 
     private func buildRecognitionView() -> NSView {
         let sttModel = Self.popup(STTModel.allCases.map { ($0.displayName, $0.rawValue) }, target: self, action: #selector(selectSTTModel(_:)))
+        STTModelPopup.disableUnsupported(in: sttModel)
         let sttLanguage = Self.popup(SupportedLanguages.all.map { ($0.name, $0.code) }, target: self, action: #selector(selectSTTLanguage(_:)))
         let summaryModel = Self.popup(Config.summaryModelChoices.map { (Self.shortModelName($0.name), $0.id) },
                                       target: self, action: #selector(selectSummaryModel(_:)))

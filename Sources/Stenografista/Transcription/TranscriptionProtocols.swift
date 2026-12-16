@@ -7,7 +7,20 @@ public protocol SpeechRecognizer: Sendable {
 
     func transcribe(_ samples: [Float], sampleRate: Int) async throws -> [TranscriptionWord]
 
+    /// `speechRanges` are the stretches of `samples`, in seconds, that the app's voice activity detection found.
+    func transcribe(
+        _ samples: [Float], sampleRate: Int, speechRanges: [Range<TimeInterval>]?
+    ) async throws -> [TranscriptionWord]
+
     func unloadModels()
+}
+
+public extension SpeechRecognizer {
+    func transcribe(
+        _ samples: [Float], sampleRate: Int, speechRanges _: [Range<TimeInterval>]?
+    ) async throws -> [TranscriptionWord] {
+        try await transcribe(samples, sampleRate: sampleRate)
+    }
 }
 
 // MARK: - Speaker Diarization

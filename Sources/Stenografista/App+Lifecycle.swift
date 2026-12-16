@@ -11,8 +11,14 @@ extension App {
 
         pipeline?.start(config: _config)
 
-        if let notice = ConfigStore.takeSTTModelMigrationNotice() {
-            errorReporter.notify(title: notice.title, body: notice.body)
+        if let notice = ConfigStore.sttModelMigrationNotice() {
+            queue.async { [weak self] in
+                self?._notice = notice
+                self?.notifyStateChange()
+            }
+            if ConfigStore.markSTTModelMigrationNotified() {
+                errorReporter.notify(title: notice.title, body: notice.body)
+            }
         }
 
         if !UserDefaults.standard.bool(forKey: "didCleanOrphanedModelCachesV2") {
