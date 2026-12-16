@@ -39,7 +39,7 @@ extension PostRecordingPipeline {
             )
         case .parakeet:
             recognizer = FluidSpeechRecognizer(languageHint: config.sttLanguage)
-        case .gigaamV3:
+        case .gigaam:
             recognizer = GigaAMMLXSpeechRecognizer()
         }
         let vad: VoiceActivityDetector? = VoiceActivityDetector()

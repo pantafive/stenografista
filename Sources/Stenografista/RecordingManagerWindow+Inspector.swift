@@ -112,7 +112,7 @@ extension RecordingManagerWindow {
             rows.append(InfoRow(label: "Length", value: DetailText.timeText(duration)))
         }
         if let stt = metadata?.stt {
-            rows.append(InfoRow(label: "Speech model", value: shortName(STTModel(rawValue: stt.model)?.displayName ?? stt.model)))
+            rows.append(InfoRow(label: "Speech model", value: shortName(STTModel.displayName(stored: stt.model))))
             rows.append(InfoRow(label: "Language", value: languageName(stt.language)))
         }
         if let speakers, speakers > 0 {
@@ -265,7 +265,7 @@ extension RecordingManagerWindow {
     @objc func retranscribe() {
         guard let item = selectedItem, item.hasAudio, let window, window.attachedSheet == nil else { return }
         let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: item.mergedPath))
-        let model = meta?.stt?.model ?? cachedConfig.sttModel.rawValue
+        let model = meta?.stt.flatMap { STTModel(storedValue: $0.model)?.rawValue } ?? cachedConfig.sttModel.rawValue
         let language = meta?.stt?.language ?? cachedConfig.sttLanguage
         let models = STTModel.allCases.map { ($0.displayName, Optional($0.rawValue)) }
         presentAgainSheet(

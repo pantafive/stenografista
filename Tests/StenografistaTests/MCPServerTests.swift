@@ -244,7 +244,8 @@ private func structuredTool(
     )
     #expect(!queuedError)
     #expect(queued.contains("Queued 1 recording"))
-    #expect(queued.contains("gigaam-v3"))
+    let replacement = try #require(STTModel(storedValue: "gigaam-v3"))
+    #expect(queued.contains(replacement.rawValue))
 }
 
 @Test func mcpSetTranscriptAndSummary() async throws {

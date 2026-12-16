@@ -6,6 +6,7 @@ public enum ConfigStore {
     private enum Key {
         static let outputDirectory = "outputDirectory"
         static let sttModel = "sttModel"
+        static let sttModelMigrationNotice = "sttModelMigrationNotice"
         static let sttLanguage = "sttLanguage"
         static let preciseWordTiming = "preciseWordTiming"
         static let summaryEnabled = "summaryEnabled"
@@ -45,14 +46,13 @@ public enum ConfigStore {
         d.set(config.preventSleepWhileProcessing, forKey: Key.preventSleepWhileProcessing)
     }
 
-    public static func loadSaved() -> Config {
+    public static func loadSaved(physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) -> Config {
         let d = defaults
         var config = Config()
         if let dir = d.string(forKey: Key.outputDirectory) {
             config.outputDirectory = dir
         }
-        let sttRaw = d.string(forKey: Key.sttModel) ?? d.string(forKey: "sttEngine")
-        if let raw = sttRaw, let model = STTModel(rawValue: raw) {
+        if let model = savedSTTModel(physicalMemory: physicalMemory) {
             config.sttModel = model
         }
         if d.object(forKey: Key.sttLanguage) != nil {
@@ -147,5 +147,27 @@ public enum ConfigStore {
             ["verdict": record.verdict.rawValue, "testedAt": record.testedAt.timeIntervalSince1970],
             forKey: systemAudioTestKey
         )
+    }
+
+    private static func savedSTTModel(physicalMemory: UInt64) -> STTModel? {
+        let d = defaults
+        guard let raw = d.string(forKey: Key.sttModel) ?? d.string(forKey: "sttEngine"),
+              let model = STTModel(storedValue: raw, physicalMemory: physicalMemory) else { return nil }
+        if raw == STTModel.retiredGigaAM {
+            Log.info("Migrating retired sttModel '\(raw)' → \(model.rawValue)", tag: "Config")
+            d.set(model.rawValue, forKey: Key.sttModel)
+            d.set(model.rawValue, forKey: Key.sttModelMigrationNotice)
+        }
+        return model
+    }
+
+    /// The one-time note about the model that replaced the retired GigaAM v3, cleared once taken.
+    public static func takeSTTModelMigrationNotice() -> (title: String, body: String)? {
+        guard let raw = defaults.string(forKey: Key.sttModelMigrationNotice) else { return nil }
+        defaults.removeObject(forKey: Key.sttModelMigrationNotice)
+        guard let model = STTModel(rawValue: raw) else { return nil }
+        let reason = model == .gigaam ? "" : " GigaAM Multilingual v2 needs a Mac with at least 16 GB of memory."
+        return ("Speech model changed",
+                "GigaAM v3 is retired. Recordings are now transcribed with \(model.displayName).\(reason)")
     }
 }

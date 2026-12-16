@@ -11,6 +11,27 @@ enum ModelMaintenance {
         return caches.appendingPathComponent("models/mlx-community", isDirectory: true)
     }
 
+    static var legacyGigaAMCacheDir: URL {
+        summaryCacheDir.deletingLastPathComponent().appendingPathComponent("kruatech/gigaam-v3-mlx", isDirectory: true)
+    }
+
+    static func deleteLegacyGigaAMCache(at dir: URL? = nil) {
+        let target = dir ?? legacyGigaAMCacheDir
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: target.path) else { return }
+        do {
+            try fm.removeItem(at: target)
+            Log.info("Deleted retired GigaAM v3 weights at \(target.path)", tag: "ModelMaintenance")
+        } catch {
+            Log.info("Failed to delete \(target.path): \(error)", tag: "ModelMaintenance")
+            return
+        }
+        let owner = target.deletingLastPathComponent()
+        if (try? fm.contentsOfDirectory(atPath: owner.path))?.isEmpty == true {
+            try? fm.removeItem(at: owner)
+        }
+    }
+
     // MARK: - Queue migration
 
     static func migrate(queue: [PendingResummarize], to target: String)

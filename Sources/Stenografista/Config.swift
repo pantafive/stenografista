@@ -5,7 +5,31 @@ public enum STTModel: String, CaseIterable {
     case whisperLargeTurbo = "whisper-large-turbo"
     case whisperLargeV3 = "whisper-large-v3"
     case parakeet
-    case gigaamV3 = "gigaam-v3"
+    case gigaam = "gigaam-multilingual-v2"
+
+    /// Reads a model from settings or recording metadata, where earlier versions stored the GigaAM v3 choice.
+    public init?(storedValue: String, physicalMemory: UInt64 = ProcessInfo.processInfo.physicalMemory) {
+        guard storedValue == Self.retiredGigaAM else {
+            self.init(rawValue: storedValue)
+            return
+        }
+        self = Self.gigaAMReplacement(physicalMemory: physicalMemory)
+    }
+
+    static let retiredGigaAM = "gigaam-v3"
+
+    /// GigaAM Multilingual v2 peaks at 5.4–7.2 GB while transcribing; smaller Macs move to Parakeet.
+    static let gigaAMMinimumPhysicalMemory: UInt64 = 16 << 30
+
+    static func gigaAMReplacement(physicalMemory: UInt64) -> Self {
+        physicalMemory >= gigaAMMinimumPhysicalMemory ? .gigaam : .parakeet
+    }
+
+    /// The display name of a model a recording was transcribed with, including models no longer offered.
+    public static func displayName(stored: String) -> String {
+        if stored == retiredGigaAM { return "GigaAM v3" }
+        return Self(rawValue: stored)?.displayName ?? stored
+    }
 
     public var displayName: String {
         switch self {
@@ -13,7 +37,7 @@ public enum STTModel: String, CaseIterable {
         case .whisperLargeTurbo: return "Whisper Large Turbo (best)"
         case .whisperLargeV3: return "Whisper Large v3 (best, slow)"
         case .parakeet: return "Parakeet Ultra (fast, multilingual)"
-        case .gigaamV3: return "GigaAM v3 (Russian, best for calls)"
+        case .gigaam: return "GigaAM Multilingual v2 (best for calls)"
         }
     }
 
@@ -21,7 +45,7 @@ public enum STTModel: String, CaseIterable {
         switch self {
         case .whisperSmall, .whisperLargeTurbo, .whisperLargeV3: return "WhisperKit"
         case .parakeet: return "Parakeet"
-        case .gigaamV3: return "GigaAM-MLX"
+        case .gigaam: return "GigaAM-MLX"
         }
     }
 
@@ -31,7 +55,7 @@ public enum STTModel: String, CaseIterable {
         case .whisperLargeTurbo: return "openai_whisper-large-v3_turbo"
         case .whisperLargeV3: return "openai_whisper-large-v3"
         case .parakeet: return nil
-        case .gigaamV3: return nil
+        case .gigaam: return nil
         }
     }
 
@@ -39,7 +63,7 @@ public enum STTModel: String, CaseIterable {
         switch self {
         case .whisperSmall, .whisperLargeTurbo, .whisperLargeV3: return true
         case .parakeet: return false
-        case .gigaamV3: return false
+        case .gigaam: return false
         }
     }
 }

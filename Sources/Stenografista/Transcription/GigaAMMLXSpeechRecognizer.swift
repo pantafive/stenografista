@@ -1,95 +1,132 @@
 import Foundation
-import GigaAMKit
+import GigaAM
 
 public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
-    private let maxChunkSeconds = 30.0
+    public static let defaultModel: GigaAMModel = .multilingualV2RNNT
+
     private let modelSampleRate = 16000
 
-    private var model: GigaAMProModel?
+    private let gigaAMModel: GigaAMModel
+    private let store: ModelStore
+    private let retireLegacyCache: () -> Void
+    private var transcriber: GigaAM.Transcriber?
     private let lock = NSLock()
 
-    public var onChunkProgress: (@Sendable (Int, Int) -> Void)?
+    /// Called with the share of the current `transcribe` call that is complete, in percent.
+    public var onPercentProgress: (@Sendable (Int) -> Void)?
 
-    public init() { /* no-op */ }
+    public init(
+        model: GigaAMModel = GigaAMMLXSpeechRecognizer.defaultModel,
+        store: ModelStore = .default,
+        retireLegacyCache: (() -> Void)? = nil
+    ) {
+        self.gigaAMModel = model
+        self.store = store
+        self.retireLegacyCache = retireLegacyCache ?? { ModelMaintenance.deleteLegacyGigaAMCache() }
+    }
 
     public func loadModels() async throws {
         MLXMemoryLimits.apply()
-        let tracker = ProgressTracker()
-        let directory = try await ModelLoadCoordinator.run("gigaam-asr") { heartbeat in
-            try await HubModelStore.directory(
-                for: HubModelPins.gigaAMv3, downloadBase: MLXSummarizer.modelCacheBase
-            ) { progress in
+        let model = gigaAMModel
+        let store = store
+        let unreadable = InvalidModelCount()
+        let loaded = try await ModelLoadCoordinator.run("gigaam-asr", isRetryable: Self.isRetryable) { heartbeat in
+            try await Self.mapCancellation {
+                if !store.isDownloaded(model) {
+                    let tracker = ProgressTracker()
+                    try await store.download(model) { progress in
+                        heartbeat()
+                        let pct = (Int(progress.fractionCompleted * 100) / 10) * 10
+                        if pct != tracker.lastPct {
+                            tracker.lastPct = pct
+                            Log.info("Fetching GigaAM \(model): \(pct)%", tag: "GigaAM-MLX")
+                        }
+                    }
+                }
                 heartbeat()
-                let pct = (Int(progress.fractionCompleted * 100) / 10) * 10
-                if pct != tracker.lastPct {
-                    tracker.lastPct = pct
-                    Log.info("Fetching \(HubModelPins.gigaAMv3.repoId): \(pct)%", tag: "GigaAM-MLX")
+                do {
+                    return try await GigaAM.Transcriber(model: model, store: store)
+                } catch let error as GigaAMError where error.code == .invalidModel {
+                    // A read can fail transiently under memory pressure; a model that fails twice is damaged,
+                    // for example by a cache cleaner, and the next attempt downloads it again.
+                    unreadable.count += 1
+                    if unreadable.count > 1 {
+                        try store.remove(model)
+                    }
+                    throw error
                 }
             }
         }
-        let bundle = try ModelBundle.load(
-            configuration: GigaAMConfiguration(modelDirectory: directory)
-        )
-        let loaded = try GigaAMProModel(bundle: bundle)
-        lock.withLock { model = loaded }
-        Log.info("GigaAM MLX model loaded from \(directory.path)", tag: "GigaAM-MLX")
+        lock.withLock { transcriber = loaded }
+        Log.info("GigaAM \(model) loaded from \(store.directory.path)", tag: "GigaAM-MLX")
+        retireLegacyCache()
     }
 
-    // swiftlint:disable:next async_without_await - async signature required by SpeechRecognizer protocol; MLX inference is synchronous
     public func transcribe(_ samples: [Float], sampleRate: Int) async throws -> [TranscriptionWord] {
-        let loaded: GigaAMProModel = try lock.withLock {
-            guard let m = model else { throw GigaAMMLXError.modelsNotLoaded }
-            return m
+        let loaded: GigaAM.Transcriber = try lock.withLock {
+            guard let t = transcriber else { throw GigaAMMLXError.modelsNotLoaded }
+            return t
         }
         guard sampleRate == modelSampleRate else {
             throw GigaAMMLXError.unsupportedSampleRate(sampleRate)
         }
 
-        let chunkSamples = Int(maxChunkSeconds * Double(modelSampleRate))
-        let totalChunks = max(1, (samples.count + chunkSamples - 1) / chunkSamples)
-        var words = [TranscriptionWord]()
-        var offset = 0
-        var chunkIndex = 0
-
-        while offset < samples.count {
-            let end = min(offset + chunkSamples, samples.count)
-            guard end - offset >= 320 else {
-                Log.info("Skipping final chunk shorter than 20 ms", tag: "GigaAM-MLX")
-                break
-            }
-            let chunk = Array(samples[offset..<end])
-            let chunkOffset = Double(offset) / Double(modelSampleRate)
-            onChunkProgress?(chunkIndex + 1, totalChunks)
-
-            let start = CFAbsoluteTimeGetCurrent()
-            let transcription = try loaded.transcribe(samples: chunk, sampleRate: modelSampleRate)
-            let elapsed = CFAbsoluteTimeGetCurrent() - start
-            let chunkDur = Double(chunk.count) / Double(modelSampleRate)
-            Log.info(
-                "Chunk \(chunkIndex + 1)/\(totalChunks): \(String(format: "%.1f", chunkDur))s in "
-                    + "\(String(format: "%.2f", elapsed))s (\(String(format: "%.1f", chunkDur / max(elapsed, 0.001)))x RT)",
-                tag: "GigaAM-MLX"
-            )
-
-            words.append(contentsOf: transcription.words.map { w in
-                TranscriptionWord(
-                    text: w.text,
-                    startTime: (chunkOffset + w.start).rounded3(),
-                    endTime: (chunkOffset + w.end).rounded3()
-                )
-            })
-
-            offset = end
-            chunkIndex += 1
+        guard samples.count >= 320 else {
+            Log.info("Skipping audio shorter than 20 ms", tag: "GigaAM-MLX")
+            return []
         }
 
-        Log.info("GigaAM MLX decoded \(chunkIndex) chunk(s), \(words.count) words", tag: "GigaAM-MLX")
-        return words
+        let report = onPercentProgress
+        let tracker = ProgressTracker()
+        let start = CFAbsoluteTimeGetCurrent()
+        let transcript = try await Self.mapCancellation {
+            // The app has already cut silence out; one pass over a window of several utterances drops words,
+            // so even audio shorter than 30 s is split at the pauses left between them.
+            try await loaded.transcribe(
+                samples: samples, sampleRate: Double(self.modelSampleRate), segmentation: .voiceActivity()
+            ) { progress in
+                let pct = Int(progress.fractionCompleted * 100)
+                if pct != tracker.lastPct {
+                    tracker.lastPct = pct
+                    report?(pct)
+                }
+            }
+        }
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+        let duration = Double(samples.count) / Double(modelSampleRate)
+        Log.info(
+            "GigaAM MLX decoded \(String(format: "%.1f", duration))s in \(String(format: "%.2f", elapsed))s "
+                + "(\(String(format: "%.1f", duration / max(elapsed, 0.001)))x RT): "
+                + "\(transcript.segments.count) segment(s), \(transcript.words.count) words",
+            tag: "GigaAM-MLX"
+        )
+        return transcript.words.map { w in
+            TranscriptionWord(text: w.text, startTime: w.start.rounded3(), endTime: w.end.rounded3())
+        }
     }
 
     public func unloadModels() {
-        lock.withLock { model = nil }
+        lock.withLock { transcriber = nil }
     }
+
+    /// Disk and checksum failures repeat on every attempt, and each attempt would download the model from zero.
+    static func isRetryable(_ error: Error) -> Bool {
+        guard let error = error as? GigaAMError else { return true }
+        return error.code != .storageFailed && error.code != .checksumMismatch
+    }
+
+    /// The library reports cancellation as a `GigaAMError`; callers here test for `CancellationError`.
+    static func mapCancellation<T>(_ body: () async throws -> T) async throws -> T {
+        do {
+            return try await body()
+        } catch let error as GigaAMError where error.code == .cancelled {
+            throw CancellationError()
+        }
+    }
+}
+
+private final class InvalidModelCount: @unchecked Sendable {
+    var count = 0
 }
 
 public enum GigaAMMLXError: Error, CustomStringConvertible {

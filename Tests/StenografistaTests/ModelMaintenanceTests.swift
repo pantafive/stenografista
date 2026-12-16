@@ -12,6 +12,41 @@ struct ModelMaintenanceTests {
                 model: model, language: "ru", customPrompt: "focus on decisions"))
     }
 
+    // MARK: - Retired GigaAM v3 weights
+
+    @Test func legacyGigaAMCacheIsTheV3HubSnapshot() {
+        let path = ModelMaintenance.legacyGigaAMCacheDir.path
+        #expect(path.hasSuffix("/Library/Caches/models/kruatech/gigaam-v3-mlx"))
+    }
+
+    @Test func deletesLegacyGigaAMCacheAndEmptyOwnerDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacy = root.appendingPathComponent("kruatech/gigaam-v3-mlx")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try Data([1]).write(to: legacy.appendingPathComponent("weights.fp16.safetensors"))
+
+        ModelMaintenance.deleteLegacyGigaAMCache(at: legacy)
+
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("kruatech").path))
+        #expect(FileManager.default.fileExists(atPath: root.path))
+    }
+
+    @Test func keepsOwnerDirectoryWithOtherRepos() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacy = root.appendingPathComponent("kruatech/gigaam-v3-mlx")
+        let sibling = root.appendingPathComponent("kruatech/other")
+        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+
+        ModelMaintenance.deleteLegacyGigaAMCache(at: legacy)
+
+        #expect(!FileManager.default.fileExists(atPath: legacy.path))
+        #expect(FileManager.default.fileExists(atPath: sibling.path))
+    }
+
     // MARK: - Queue migration
 
     @Test func migratesRetiredTaskOntoTarget() {

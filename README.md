@@ -27,7 +27,7 @@ Requires macOS 14.2 or later on Apple Silicon. On first run macOS asks for Micro
 
 ### Transcription
 
-- Several local speech engines: Whisper (small, large-v3-turbo, large-v3), Parakeet for 25 European languages and GigaAM for Russian.
+- Several local speech engines: Whisper (small, large-v3-turbo, large-v3), Parakeet for 25 European languages and GigaAM Multilingual v2 for Russian and 20 other languages.
 - Automatic language detection or a fixed language.
 - Re-transcribe any recording with another engine or language.
 

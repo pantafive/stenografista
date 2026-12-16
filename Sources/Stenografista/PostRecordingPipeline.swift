@@ -129,7 +129,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             quiet: true)
         let transcription = MemoryPressureGuard.isSufficient(
             for: "transcription admission",
-            minimumBytes: MemoryPressureGuard.transcriptionMinimumBytes,
+            minimumBytes: transcriptionMinimumBytes,
             quiet: true)
         return (summary, transcription)
     }
@@ -331,7 +331,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         if let next = _pendingResummarize.first {
             requirements.append(MemoryPressureGuard.summarizationMinimumBytes(forModel: next.settings.model))
         }
-        if !_pendingRetranscribe.isEmpty { requirements.append(MemoryPressureGuard.transcriptionMinimumBytes) }
+        requirements += _pendingRetranscribe.values.map { transcriptionMinimumBytes(storedModel: $0.model) }
         return requirements.min() ?? MemoryPressureGuard.summarizationMinimumBytes
     }
 
@@ -403,14 +403,23 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
     }
 
+    private var transcriptionMinimumBytes: UInt64 {
+        MemoryPressureGuard.transcriptionMinimumBytes(for: (_config ?? Config()).sttModel)
+    }
+
+    private func transcriptionMinimumBytes(storedModel: String) -> UInt64 {
+        STTModel(storedValue: storedModel).map(MemoryPressureGuard.transcriptionMinimumBytes(for:))
+            ?? transcriptionMinimumBytes
+    }
+
     private func deferTranscriptionIfLowMemory(_ mergedPath: String) -> Bool {
-        guard !MemoryPressureGuard.isSufficient(for: "transcription",
-                                                minimumBytes: MemoryPressureGuard.transcriptionMinimumBytes) else {
+        let required = transcriptionMinimumBytes
+        guard !MemoryPressureGuard.isSufficient(for: "transcription", minimumBytes: required) else {
             return false
         }
         let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
         log("Deferring transcription for \(mergedPath) — insufficient memory (\(availMB) MB available)")
-        _memoryDeferredPaths[mergedPath] = MemoryPressureGuard.transcriptionMinimumBytes
+        _memoryDeferredPaths[mergedPath] = required
         startMemoryPollIfNeeded()
         onError?("Transcription Deferred",
                  "Not enough free memory (\(availMB) MB). Will retry automatically when memory is available.")
@@ -1110,7 +1119,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             return
         }
         guard MemoryPressureGuard.isSufficient(for: "re-transcribe",
-                                               minimumBytes: MemoryPressureGuard.transcriptionMinimumBytes) else {
+                                               minimumBytes: transcriptionMinimumBytes(storedModel: settings.model)) else {
             let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
             deferRequest("Not enough free memory (\(availMB) MB). Queued — runs automatically when memory frees.")
             return
@@ -1119,7 +1128,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         _pendingRetranscribe.removeValue(forKey: mergedPath)
 
         var jobConfig = globalConfig
-        if let model = STTModel(rawValue: settings.model) { jobConfig.sttModel = model }
+        if let model = STTModel(storedValue: settings.model) { jobConfig.sttModel = model }
         jobConfig.sttLanguage = settings.language
         let temp = Self.makeTranscriber(config: jobConfig, hostVoiceprint: hostVoiceprint)
         temp.onProgress = { [weak self] progress in
@@ -1515,7 +1524,10 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         directoryWatcher?.triggerScan()
     }
 
-    private static func isRetryableError(_ error: Error) -> Bool {
+    static func isRetryableError(_ error: Error) -> Bool {
+        var underlying = error
+        if case let ModelLoadCoordinator.LoadError.failed(_, _, cause) = error { underlying = cause }
+        if !GigaAMMLXSpeechRecognizer.isRetryable(underlying) { return false }
         let description = "\(error)".lowercased()
         let nonRetryableKeywords = ["filenotfound", "404", "not found", "no space", "out of memory"]
         for keyword in nonRetryableKeywords where description.contains(keyword) { return false }

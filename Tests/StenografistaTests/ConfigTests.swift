@@ -8,7 +8,8 @@ private func clearConfigDefaults() {
         "outputDirectory", "transcriptionEnabled",
         "sttModel", "sttEngine", "sttLanguage",
         "summaryPrompt", "summaryCustomPrompt", "summaryModel", "summaryLanguage",
-        "summaryQuality", "preventSleepWhileProcessing", "preciseWordTiming", "summaryEnabled"
+        "summaryQuality", "preventSleepWhileProcessing", "preciseWordTiming", "summaryEnabled",
+        "sttModelMigrationNotice"
     ] {
         d.removeObject(forKey: key)
     }
@@ -26,8 +27,23 @@ private func clearConfigDefaults() {
     #expect(STTModel(rawValue: "whisper-large-turbo") == .whisperLargeTurbo)
     #expect(STTModel(rawValue: "whisper-large-v3") == .whisperLargeV3)
     #expect(STTModel(rawValue: "parakeet") == .parakeet)
-    #expect(STTModel(rawValue: "gigaam-v3") == .gigaamV3)
+    #expect(STTModel(rawValue: "gigaam-multilingual-v2") == .gigaam)
     #expect(STTModel(rawValue: "invalid") == nil)
+}
+
+@Test func storedGigaAMv3ChoiceMovesByMemory() {
+    #expect(STTModel(rawValue: "gigaam-v3") == nil)
+    #expect(STTModel(storedValue: "gigaam-v3", physicalMemory: 16 << 30) == .gigaam)
+    #expect(STTModel(storedValue: "gigaam-v3", physicalMemory: 8 << 30) == .parakeet)
+    #expect(STTModel(storedValue: "gigaam-multilingual-v2") == .gigaam)
+    #expect(STTModel(storedValue: "parakeet") == .parakeet)
+    #expect(STTModel(storedValue: "invalid") == nil)
+}
+
+@Test func recordingsKeepTheirGigaAMVersionName() {
+    #expect(STTModel.displayName(stored: "gigaam-v3") == "GigaAM v3")
+    #expect(STTModel.displayName(stored: "gigaam-multilingual-v2") == STTModel.gigaam.displayName)
+    #expect(STTModel.displayName(stored: "unknown-model") == "unknown-model")
 }
 
 @Test func sttModelDisplayNames() {
@@ -74,6 +90,36 @@ struct ConfigPersistenceTests {
         #expect(loaded.sttModel == .whisperLargeTurbo)
         #expect(loaded.sttLanguage == "de")
         #expect(loaded.preventSleepWhileProcessing == false)
+    }
+
+    @Test func savedGigaAMv3ChoiceMovesToMultilingualOnLargeMacs() throws {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("gigaam-v3", forKey: "sttModel")
+        #expect(ConfigStore.loadSaved(physicalMemory: 32 << 30).sttModel == .gigaam)
+        #expect(UserDefaults.standard.string(forKey: "sttModel") == "gigaam-multilingual-v2")
+        let notice = try #require(ConfigStore.takeSTTModelMigrationNotice())
+        #expect(notice.body.contains(STTModel.gigaam.displayName))
+        #expect(ConfigStore.takeSTTModelMigrationNotice() == nil)
+    }
+
+    @Test func savedGigaAMv3ChoiceMovesToParakeetOnSmallMacs() throws {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("gigaam-v3", forKey: "sttModel")
+        #expect(ConfigStore.loadSaved(physicalMemory: 8 << 30).sttModel == .parakeet)
+        #expect(UserDefaults.standard.string(forKey: "sttModel") == "parakeet")
+        let notice = try #require(ConfigStore.takeSTTModelMigrationNotice())
+        #expect(notice.body.contains(STTModel.parakeet.displayName) && notice.body.contains("16 GB"))
+        #expect(ConfigStore.takeSTTModelMigrationNotice() == nil)
+    }
+
+    @Test func currentChoiceLeavesNoMigrationNotice() {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set("gigaam-multilingual-v2", forKey: "sttModel")
+        #expect(ConfigStore.loadSaved(physicalMemory: 8 << 30).sttModel == .gigaam)
+        #expect(ConfigStore.takeSTTModelMigrationNotice() == nil)
     }
 
     @Test func loadSavedReturnsDefaultsWhenEmpty() {
