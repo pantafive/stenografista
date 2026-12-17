@@ -1,5 +1,7 @@
 # Stenografista
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-pantafive-stenografista-ebd7ae0e/badge.svg)](https://www.tensorblock.co/mcp/servers/github-pantafive-stenografista-ebd7ae0e)
+
 A macOS app that records your calls and turns them into searchable transcripts and summaries on your Mac. It notices when a call starts in any app, asks before recording, keeps your voice and the other side on separate tracks, then transcribes, labels speakers and writes a summary with local models.
 
 <picture>
