@@ -254,3 +254,26 @@ private func cleanup(_ dir: String) {
     #expect(window.collectionBehavior.contains(.moveToActiveSpace))
     #expect(window.collectionBehavior.contains(.fullScreenAuxiliary))
 }
+
+@Test func bug_memoryShortfall_namesPressureWhenBytesSuffice() {
+    let page: UInt64 = 16_384
+    let mbPages: UInt64 = 1_048_576 / page
+    let available = MemoryPressureGuard.reclaimableAdjustedBytes(freePages: 84 * mbPages, purgeablePages: 0,
+                                                                  inactivePages: 6_956 * mbPages, pageSize: page)
+    let required = MemoryPressureGuard.transcriptionMinimumBytes
+    #expect(available >= required)
+    #expect(!MemoryPressureGuard.admits(pressure: .warn, availableBytes: available, requiredBytes: required))
+    #expect(MemoryPressureGuard.shortfall(pressure: .warn, availableBytes: available, requiredBytes: required)
+        == "System memory pressure is high (3562 MB available, 1907 MB needed)")
+    #expect(MemoryPressureGuard.shortfall(pressure: .normal, availableBytes: 1_048_576_000, requiredBytes: required)
+        == "Not enough free memory (1000 MB available, 1907 MB needed)")
+    #expect(MemoryPressureGuard.shortfall(pressure: .critical, availableBytes: available, requiredBytes: required)
+        == "System memory pressure is critical (3562 MB available, 1907 MB needed)")
+    #expect(MemoryPressureGuard.shortfall(pressure: nil, availableBytes: 1_048_576_000, requiredBytes: required)
+        == "Not enough free memory (1000 MB available, 1907 MB needed)")
+    #expect(MemoryPressureGuard.shortfall(pressure: .warn, availableBytes: .max, requiredBytes: required)
+        == "System memory pressure is high (? MB available, 1907 MB needed)")
+    let admission = MemoryPressureGuard.Admission(pressure: .warn, availableBytes: available, requiredBytes: required)
+    #expect(!admission.admitted)
+    #expect(admission.shortfall.hasPrefix("System memory pressure is high"))
+}
