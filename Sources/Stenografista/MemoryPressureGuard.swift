@@ -53,6 +53,14 @@ public enum MemoryPressureGuard {
         case normal = 1
         case warn = 2
         case critical = 4
+
+        var label: String {
+            switch self {
+            case .normal: "normal"
+            case .warn: "high"
+            case .critical: "critical"
+            }
+        }
     }
 
     public static func availableMemoryMB() -> UInt64? {
@@ -72,6 +80,34 @@ public enum MemoryPressureGuard {
     static func admits(pressure: PressureLevel?, availableBytes: UInt64, requiredBytes: UInt64) -> Bool {
         if let pressure, pressure != .normal { return false }
         return availableBytes >= requiredBytes
+    }
+
+    public struct Admission {
+        public let pressure: PressureLevel?
+        public let availableBytes: UInt64
+        public let requiredBytes: UInt64
+
+        public var admitted: Bool {
+            MemoryPressureGuard.admits(pressure: pressure, availableBytes: availableBytes, requiredBytes: requiredBytes)
+        }
+
+        public var shortfall: String {
+            MemoryPressureGuard.shortfall(pressure: pressure, availableBytes: availableBytes,
+                                          requiredBytes: requiredBytes)
+        }
+    }
+
+    public static func admission(requiredBytes: UInt64) -> Admission {
+        Admission(pressure: pressureLevel(), availableBytes: availableMemoryBytes(), requiredBytes: requiredBytes)
+    }
+
+    static func shortfall(pressure: PressureLevel?, availableBytes: UInt64, requiredBytes: UInt64) -> String {
+        let available = availableBytes == UInt64.max ? "?" : "\(availableBytes / 1_048_576)"
+        let counts = "\(available) MB available, \(requiredBytes / 1_048_576) MB needed"
+        if let pressure, pressure != .normal {
+            return "System memory pressure is \(pressure.label) (\(counts))"
+        }
+        return "Not enough free memory (\(counts))"
     }
 
     public static func isSufficient(for label: String, minimumBytes: UInt64? = nil, quiet: Bool = false) -> Bool {
@@ -134,7 +170,12 @@ public enum MemoryPressureGuard {
         var memsizeLen = MemoryLayout<UInt64>.size
         sysctlbyname("hw.memsize", &memsize, &memsizeLen, nil, 0)
         let total = memsize / 1_048_576
-        return "avail=\(free + purgeable)MB (free=\(free) purgeable=\(purgeable)) " +
-               "inactive=\(inactive)MB fileBacked=\(fileBacked)MB total=\(total)MB"
+        let avail = reclaimableAdjustedBytes(freePages: UInt64(vmStats.free_count),
+                                             purgeablePages: UInt64(vmStats.purgeable_count),
+                                             inactivePages: UInt64(vmStats.inactive_count),
+                                             pageSize: pageSize) / 1_048_576
+        let pressure = pressureLevel()?.label ?? "unknown"
+        return "avail=\(avail)MB pressure=\(pressure) (free=\(free) purgeable=\(purgeable) " +
+               "inactive=\(inactive)MB) fileBacked=\(fileBacked)MB total=\(total)MB"
     }
 }

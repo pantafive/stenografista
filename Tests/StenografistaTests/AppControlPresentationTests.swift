@@ -120,7 +120,7 @@ struct AppControlPresentationTests {
         let message = RecordingTabRenderer.pendingMessage
         #expect(message(.transcribing, .transcribingChunk(chunk: 86, of: 214), .none, false) == "Transcribing\u{2026}\n39% done")
         #expect(message(.queuedTranscription, nil, .call, false) == "Waiting to transcribe.\nStarts after the call ends.")
-        #expect(message(.waitingForMemory, nil, .none, false)?.hasPrefix("Waiting for free memory.") == true)
+        #expect(message(.waitingForMemory, nil, .none, false)?.hasPrefix("Waiting: other apps are using memory.") == true)
         #expect(message(.queuedSummary, nil, .none, false) == nil)
         #expect(message(.done, nil, .none, false) == nil)
         #expect(message(.transcribing, .transcribingPercent(40), .none, false) == "Transcribing\u{2026}\n40% done")

@@ -251,7 +251,7 @@ enum RecordingTabRenderer {
         case .summarizing:
             return ["Summarizing\u{2026}", progressLine(progress)].compactMap { $0 }.joined(separator: "\n")
         case .waitingForMemory:
-            return "Waiting for free memory.\nStarts automatically when other apps release some."
+            return "Waiting: other apps are using memory.\nStarts automatically when they use less."
         case .cancelled:
             return hasTranscript
                 ? "Skipped.\nClick Process to summarize this recording."

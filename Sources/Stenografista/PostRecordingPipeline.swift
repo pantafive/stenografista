@@ -302,19 +302,16 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private func deferIfInsufficientMemoryForSummary(mergedPath: String, label: String) -> Bool {
         let model = summarizer?.readSummaryModel() ?? Config.defaultSummaryModel
         let needed = MemoryPressureGuard.summarizationMinimumBytes(forModel: model)
-        guard !MemoryPressureGuard.isSufficient(for: label, minimumBytes: needed)
-        else { return false }
-        let neededGB = String(format: "%.1f", Double(needed) / 1_073_741_824)
-        let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
-        Log.throttled("Deferring \(label) for \(mergedPath) — insufficient memory " +
-                      "(\(MemoryPressureGuard.memoryBreakdown()); needs ~\(neededGB) GB for \(model))",
+        let admission = MemoryPressureGuard.admission(requiredBytes: needed)
+        guard !admission.admitted else { return false }
+        let reason = admission.shortfall
+        Log.throttled("Deferring \(label) for \(mergedPath) — \(reason) for \(model) " +
+                      "[\(MemoryPressureGuard.memoryBreakdown())]",
                       tag: "Pipeline", key: "defer:\(mergedPath)", minInterval: 300)
         _currentMergedPath = nil
         _memoryDeferredPaths[mergedPath] = needed
         startMemoryPollIfNeeded()
-        onError?("\(label.capitalized) Deferred",
-                 "Not enough free memory (\(availMB) MB). " +
-                 "Will retry automatically when memory is available.")
+        onError?("\(label.capitalized) Deferred", "\(reason). Will retry automatically.")
         notifyStatusChange()
         return true
     }
@@ -343,9 +340,11 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
         let pressure = MemoryPressureGuard.pressureLevel()
         let available = MemoryPressureGuard.availableMemoryBytes()
-        guard MemoryPressureGuard.admits(pressure: pressure, availableBytes: available,
-                                         requiredBytes: smallestDeferredRequirement()) else {
-            Log.throttled("Memory poll: still low (\(MemoryPressureGuard.memoryBreakdown())) — " +
+        let required = smallestDeferredRequirement()
+        guard MemoryPressureGuard.admits(pressure: pressure, availableBytes: available, requiredBytes: required) else {
+            let reason = MemoryPressureGuard.shortfall(pressure: pressure, availableBytes: available,
+                                                       requiredBytes: required)
+            Log.throttled("Memory poll: \(reason) [\(MemoryPressureGuard.memoryBreakdown())] — " +
                           "\(_memoryDeferredPaths.count) deferred, \(_pendingResummarize.count) queued — " +
                           "nothing can run until memory frees",
                           tag: "Pipeline", key: "mem-poll-low", minInterval: 300)
@@ -413,16 +412,13 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     }
 
     private func deferTranscriptionIfLowMemory(_ mergedPath: String) -> Bool {
-        let required = transcriptionMinimumBytes
-        guard !MemoryPressureGuard.isSufficient(for: "transcription", minimumBytes: required) else {
-            return false
-        }
-        let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
-        log("Deferring transcription for \(mergedPath) — insufficient memory (\(availMB) MB available)")
-        _memoryDeferredPaths[mergedPath] = required
+        let admission = MemoryPressureGuard.admission(requiredBytes: transcriptionMinimumBytes)
+        guard !admission.admitted else { return false }
+        let reason = admission.shortfall
+        log("Deferring transcription for \(mergedPath) — \(reason)")
+        _memoryDeferredPaths[mergedPath] = admission.requiredBytes
         startMemoryPollIfNeeded()
-        onError?("Transcription Deferred",
-                 "Not enough free memory (\(availMB) MB). Will retry automatically when memory is available.")
+        onError?("Transcription Deferred", "\(reason). Will retry automatically.")
         notifyStatusChange()
         return true
     }
@@ -1007,16 +1003,14 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
         freeMemoryBeforeSummaryPhase()
         let neededBytes = MemoryPressureGuard.summarizationMinimumBytes(forModel: settings.model)
-        guard MemoryPressureGuard.isSufficient(for: "re-summarize", minimumBytes: neededBytes)
-        else {
-            let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
-            let neededGB = String(format: "%.1f", Double(neededBytes) / 1_073_741_824)
-            Log.throttled("Resummarize deferred for \(mergedPath) — insufficient memory " +
-                          "(\(MemoryPressureGuard.memoryBreakdown()); needs ~\(neededGB) GB for \(settings.model))",
+        let admission = MemoryPressureGuard.admission(requiredBytes: neededBytes)
+        guard admission.admitted else {
+            let reason = admission.shortfall
+            Log.throttled("Resummarize deferred for \(mergedPath) — \(reason) for \(settings.model) " +
+                          "[\(MemoryPressureGuard.memoryBreakdown())]",
                           tag: "Pipeline", key: "resummarize-defer:\(mergedPath)", minInterval: 300)
             deferRequest("Re-summarize Queued",
-                         "Not enough memory now (\(availMB) MB free; needs ~\(neededGB) GB). " +
-                         "Queued — it runs automatically when memory frees, and survives restarting the app.")
+                         "\(reason). Queued — it runs automatically later, and survives restarting the app.")
             return
         }
         enqueueResummarize(request)
@@ -1118,10 +1112,10 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             deferRequest("Another recording is being processed — this one is queued and will run next.")
             return
         }
-        guard MemoryPressureGuard.isSufficient(for: "re-transcribe",
-                                               minimumBytes: transcriptionMinimumBytes(storedModel: settings.model)) else {
-            let availMB = MemoryPressureGuard.availableMemoryMB().map { "\($0)" } ?? "?"
-            deferRequest("Not enough free memory (\(availMB) MB). Queued — runs automatically when memory frees.")
+        let admission = MemoryPressureGuard.admission(
+            requiredBytes: transcriptionMinimumBytes(storedModel: settings.model))
+        guard admission.admitted else {
+            deferRequest("\(admission.shortfall). Queued — runs automatically later.")
             return
         }
 
