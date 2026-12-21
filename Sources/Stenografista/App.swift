@@ -31,6 +31,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
 
     var pendingTriggeringApp: TriggeringApp?
     var callFamilies: [String] = []
+    var _extensionCallHint: BrowserExtensionOffer.CallHint?
     var pipeline: PostRecordingPipelining?
     var suppressRecording = false
     public var autoUpdater: AutoUpdater?
@@ -167,7 +168,11 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             processingPath: pipelineStatus?.isBusy == true ? pipelineStatus?.currentMergedPath : nil,
             notice: _notice,
             isRecordingUntilStopped: _isRecordingUntilStopped,
-            endedCall: _state == .recording ? _endedCall : nil
+            endedCall: _state == .recording ? _endedCall : nil,
+            extensionHint: _state == .recording ? BrowserExtensionOffer.liveHint(
+                _extensionCallHint, connected: browserBridge.connectedExtensions.keys,
+                bridgeListening: browserBridge.isListening
+            ) : nil
         )
     }
 
@@ -205,6 +210,14 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             ConfigStore.dismissSTTModelMigrationNotice()
             self._notice = nil
             self.notifyStateChange()
+        }
+    }
+
+    public func dismissExtensionHint() {
+        queue.async { [weak self] in
+            BrowserExtensionOffer.dismissHint()
+            self?.notifyStateChange()
+            DispatchQueue.main.async { NotificationCenter.default.post(name: BrowserExtensionOffer.changed, object: nil) }
         }
     }
 

@@ -13,7 +13,18 @@ public enum BrowserExtensionOffer {
         }
     }
 
+    public struct CallHint: Equatable, Sendable {
+        public let browser: Browser
+        public let bundleID: String
+        public var since: Date
+
+        public func isDue(at now: Date) -> Bool {
+            now.timeIntervalSince(since) >= BrowserExtensionOffer.reconnectGrace
+        }
+    }
+
     public static let pageURL = URL(string: "https://stenografista.com/extension/")!
+    public static let reconnectGrace: TimeInterval = 75
     static let hintDismissedKey = "browserExtensionHintDismissed"
     public static let changed = Notification.Name("BrowserExtensionOfferChanged")
 
@@ -38,8 +49,27 @@ public enum BrowserExtensionOffer {
         family: (String) -> Browser? = browser(bundleID:)
     ) -> Browser? {
         guard let sourceBundleID, !speakersFromCall, !defaults.bool(forKey: hintDismissedKey),
-              let browser = family(sourceBundleID), !wasSeen(browser, defaults: defaults) else { return nil }
+              let browser = family(TapScope.family(of: sourceBundleID)), !wasSeen(browser, defaults: defaults) else { return nil }
         return browser
+    }
+
+    public static func callHint(
+        families: [String], since: Date, family: (String) -> Browser? = browser(bundleID:)
+    ) -> CallHint? {
+        guard families.count == 1, let bundleID = families.first, let browser = family(bundleID) else { return nil }
+        return CallHint(browser: browser, bundleID: bundleID, since: since)
+    }
+
+    public static func liveHint(
+        _ call: CallHint?, connected: some Collection<String>, bridgeListening: Bool, defaults: UserDefaults = .standard
+    ) -> CallHint? {
+        guard let call, bridgeListening, !connected.contains(call.browser.rawValue),
+              !defaults.bool(forKey: hintDismissedKey) else { return nil }
+        return call
+    }
+
+    public static func callHintText(_ browser: Browser) -> String {
+        "With the Stenografista extension for \(browser.name), the next call names each participant instead of Voice 1."
     }
 
     public static func browser(bundleID: String) -> Browser? {

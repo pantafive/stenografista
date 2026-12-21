@@ -25,6 +25,12 @@ public final class BrowserBridgeServer: @unchecked Sendable {
         return peers.values.contains { $0["type"] as? String == "hello" }
     }
 
+    public var isListening: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return listenFD >= 0
+    }
+
     public var connectedExtensions: [String: String] {
         lock.lock()
         defer { lock.unlock() }

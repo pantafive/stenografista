@@ -240,6 +240,7 @@ extension App {
             } catch {
                 log("Failed to start mic recorder: \(error.localizedDescription)")
             }
+            _extensionCallHint = BrowserExtensionOffer.callHint(families: callFamilies, since: Date())
 
             let session = result.session
             if autoStop {

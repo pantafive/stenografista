@@ -14,6 +14,10 @@ public final class StatusBarController: NSObject {
     private var discardMenuItem: NSMenuItem!
     private var startRecordingMenuItem: NSMenuItem!
     private var lastDecisionMenuItem: NSMenuItem!
+    private var extensionSeparator: NSMenuItem!
+    private var extensionNoteItem: NSMenuItem!
+    private var extensionGetItem: NSMenuItem!
+    private var extensionDismissItem: NSMenuItem!
 
     private var wasRecording = false
     private var wasPendingConsent = false
@@ -133,6 +137,18 @@ public final class StatusBarController: NSObject {
         startRecordingMenuItem.isHidden = true
         menu.addItem(startRecordingMenuItem)
 
+        extensionSeparator = NSMenuItem.separator()
+        extensionNoteItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        extensionNoteItem.isEnabled = false
+        extensionGetItem = NSMenuItem(title: "", action: #selector(getBrowserExtension), keyEquivalent: "")
+        extensionDismissItem = NSMenuItem(title: "Don\u{2019}t Suggest Again", action: #selector(dismissExtensionHint),
+                                          keyEquivalent: "")
+        for item in extensionItems {
+            item.target = self
+            item.isHidden = true
+            menu.addItem(item)
+        }
+
         menu.addItem(.separator())
 
         let settingsItem = NSMenuItem(title: "Settings\u{2026}", action: #selector(openSettings), keyEquivalent: ",")
@@ -162,6 +178,9 @@ public final class StatusBarController: NSObject {
             (startRecordingMenuItem, "circle.fill", accent),
             (toggleMenuItem, "stop.fill", accent),
             (discardMenuItem, "xmark", accent),
+            (extensionNoteItem, nil, nil),
+            (extensionGetItem, "puzzlepiece.extension", nil),
+            (extensionDismissItem, "eye.slash", nil),
             (settingsItem, "gearshape", nil),
             (updatesItem, "arrow.down.circle", nil),
             (quit, "power", nil)
@@ -849,7 +868,31 @@ extension StatusBarController: NSMenuDelegate {
         statusMenuItem.attributedTitle = StatusMenuHeader.title(status.title, subtitle: subtitle)
         endedCallMenuItem.attributedTitle = s.endedCall.map { StatusMenuHeader.note($0.menuTitle(now: Date())) }
         endedCallMenuItem.isHidden = s.endedCall == nil
+        refreshExtensionHint(s)
         if let menu = statusItem.menu { AccentMenuItemView.refresh(menu) }
+    }
+
+    private var extensionItems: [NSMenuItem] {
+        [extensionSeparator, extensionNoteItem, extensionGetItem, extensionDismissItem]
+    }
+
+    private func refreshExtensionHint(_ s: AppState) {
+        let hint = s.extensionHint.flatMap { $0.isDue(at: Date()) ? $0 : nil }
+        for item in extensionItems {
+            item.isHidden = hint == nil
+        }
+        guard let hint else { return }
+        extensionNoteItem.attributedTitle = StatusMenuHeader.note(BrowserExtensionOffer.callHintText(hint.browser))
+        extensionGetItem.title = "Get \(hint.browser.name) Extension\u{2026}"
+        extensionGetItem.representedObject = hint.bundleID
+    }
+
+    @objc private func getBrowserExtension(_ sender: NSMenuItem) {
+        BrowserExtensionOffer.openPage(inBrowser: sender.representedObject as? String)
+    }
+
+    @objc private func dismissExtensionHint() {
+        app.dismissExtensionHint()
     }
 }
 
