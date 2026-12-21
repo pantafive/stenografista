@@ -53,6 +53,8 @@ public final class SettingsViewController: NSObject {
     private var summaryEnabledSwitch: NSSwitch?
     private var summaryCustomField: NSTextView?
     private var summaryModelPopup: NSPopUpButton?
+    private var sttModelDetail: NSTextField?
+    private var summaryModelDetail: NSTextField?
     private var summaryLanguagePopup: NSPopUpButton?
     private var excludedAppsTable: NSTableView?
     private var excludedAppsHeight: NSLayoutConstraint?
@@ -81,8 +83,8 @@ public final class SettingsViewController: NSObject {
 
     public func show(section: Section? = nil) {
         if panes.isEmpty { buildPanes() }
-        showSection(section ?? activeSection)
         reloadValues()
+        showSection(section ?? activeSection)
     }
 
     func attach(to window: NSWindow) {
@@ -127,6 +129,10 @@ public final class SettingsViewController: NSObject {
             pane.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             pane.widthAnchor.constraint(equalToConstant: Self.formWidth)
         ])
+        fitWindow(to: pane)
+    }
+
+    private func fitWindow(to pane: NSView) {
         pane.layoutSubtreeIfNeeded()
         let height = max(pane.fittingSize.height + 22 + 36, 300)
         guard let window else { return }
@@ -202,10 +208,14 @@ public final class SettingsViewController: NSObject {
         summaryEnabledSwitch = summaries
         summaryModelPopup = summaryModel
         summaryLanguagePopup = summaryLanguage
+        let sttModelRow = SettingsForm.row("Model", detail: Self.sttModelNote, control: sttModel)
+        let summaryModelRow = SettingsForm.row("Model", detail: "", control: summaryModel)
+        sttModelDetail = sttModelRow.detail
+        summaryModelDetail = summaryModelRow.detail
         return SettingsForm.stack([
             SettingsForm.section("Speech"),
             SettingsForm.group([
-                SettingsForm.row("Model", detail: "Downloaded once, then works offline.", control: sttModel).view,
+                sttModelRow.view,
                 SettingsForm.row("Language", detail: "Pick one for single-language calls.", control: sttLanguage).view,
                 SettingsForm.row("Precise word timing", detail: "Uses Qwen3-ForcedAligner-0.6B (Alibaba). Whisper models only.",
                                  control: wordTiming).view
@@ -213,11 +223,24 @@ public final class SettingsViewController: NSObject {
             SettingsForm.section("Summary"),
             SettingsForm.group([
                 SettingsForm.row("Summaries", control: summaries).view,
-                SettingsForm.row("Model", control: summaryModel).view,
+                summaryModelRow.view,
                 SettingsForm.row("Language", control: summaryLanguage).view,
                 buildCustomPromptRow()
             ])
         ], spacing: 8, sectionGap: 20)
+    }
+
+    private static let sttModelNote = "Downloaded once, then works offline."
+
+    private func refreshRecommendations() {
+        let memory = ModelRecommendation.Memory.current()
+        let language = sttLanguagePopup?.selectedItem?.representedObject as? String
+        let speech = ModelRecommendation.speech(language: language, memory: memory)
+        let summary = ModelRecommendation.summary(memory: memory)
+        if let popup = sttModelPopup { speech.mark(popup) }
+        if let popup = summaryModelPopup { summary.mark(popup) }
+        sttModelDetail?.stringValue = Self.sttModelNote + "\n" + speech.detail
+        summaryModelDetail?.stringValue = summary.detail
     }
 
     private func buildCustomPromptRow() -> NSView {
@@ -487,6 +510,7 @@ public final class SettingsViewController: NSObject {
         selectPopupItem(summaryLanguagePopup, matching: config.summaryLanguage)
         summaryEnabledSwitch?.state = config.summaryEnabled ? .on : .off
         updateSummaryControls(enabled: config.summaryEnabled)
+        refreshRecommendations()
         reloadBrowserState()
     }
 
@@ -687,6 +711,8 @@ public final class SettingsViewController: NSObject {
 
     @objc private func selectSTTLanguage(_ sender: NSPopUpButton) {
         app?.setSTTLanguage(sender.selectedItem?.representedObject as? String)
+        refreshRecommendations()
+        if let pane = panes[.recognition] { fitWindow(to: pane) }
     }
 
     @objc private func selectSummaryModel(_ sender: NSPopUpButton) {
@@ -726,8 +752,8 @@ public final class SettingsViewController: NSObject {
 
     @objc private func toolbarSectionClicked(_ sender: NSToolbarItem) {
         guard let section = Section.allCases.first(where: { $0.toolbarID == sender.itemIdentifier }) else { return }
-        showSection(section)
         reloadValues()
+        showSection(section)
     }
 }
 
