@@ -31,6 +31,7 @@ public final class Transcriber: @unchecked Sendable {
     }
 
     private var modelLoadingTask: Task<Void, Error>?
+    private var retiredLoadingTask: Task<Void, Error>?
 
     private let inflightGroup = DispatchGroup()
 
@@ -59,9 +60,12 @@ public final class Transcriber: @unchecked Sendable {
 
     public func startLoadingModels() {
         guard modelLoadingTask == nil else { return }
+        let previous = retiredLoadingTask
         modelLoadingTask = Task.detached(priority: .userInitiated) { [weak self] in
+            _ = await previous?.result
             guard let self else { return }
             do {
+                await self.loadVoiceActivityDetector()
                 for recognizer in self.pipeline.recognizers {
                     try await recognizer.loadModels()
                 }
@@ -73,11 +77,13 @@ public final class Transcriber: @unchecked Sendable {
                         self.log("Forced aligner model loading failed (alignment disabled): \(error)")
                     }
                 }
+                try Task.checkCancellation()
                 self.modelStateLock.withLock { self._modelsReady = true }
                 self.log("Models ready")
                 self.onModelsReady?(.success(()))
             } catch {
                 guard !Task.isCancelled else {
+                    self.releaseModels()
                     self.log("Model loading cancelled")
                     return
                 }
@@ -86,6 +92,16 @@ public final class Transcriber: @unchecked Sendable {
                 self.onModelsReady?(.failure(error))
                 throw error
             }
+        }
+    }
+
+    private func loadVoiceActivityDetector() async {
+        guard let vad = pipeline.voiceActivityDetector else { return }
+        do {
+            try await vad.loadModel()
+            log("VAD model loaded")
+        } catch {
+            log("VAD model failed to load: \(error) — VAD will pass audio through unfiltered")
         }
     }
 
@@ -153,8 +169,7 @@ public final class Transcriber: @unchecked Sendable {
         inflightTask = nil
         inflightTaskLock.unlock()
         task?.cancel()
-        modelLoadingTask?.cancel()
-        modelLoadingTask = nil
+        retireLoadingTask()
         log("Cancelled in-flight transcription")
     }
 
@@ -170,18 +185,26 @@ public final class Transcriber: @unchecked Sendable {
     }
 
     public func unloadModels() {
-        modelLoadingTask?.cancel()
+        retireLoadingTask()
+        releaseModels()
+        log("Models unloaded to free memory")
+    }
+
+    private func retireLoadingTask() {
+        guard let task = modelLoadingTask else { return }
+        task.cancel()
+        retiredLoadingTask = task
         modelLoadingTask = nil
+    }
+
+    private func releaseModels() {
         for recognizer in pipeline.recognizers {
             recognizer.unloadModels()
         }
         pipeline.diarizer?.unloadModels()
         pipeline.forcedAligner?.unloadModels()
         pipeline.voiceActivityDetector?.unloadModel()
-        modelStateLock.lock()
-        _modelsReady = false
-        modelStateLock.unlock()
-        log("Models unloaded to free memory")
+        modelStateLock.withLock { _modelsReady = false }
     }
 
     private func log(_ message: String) { Log.info(message, tag: "Transcriber") }
@@ -249,10 +272,6 @@ public final class Transcriber: @unchecked Sendable {
             m4aPath: mergedPath, trackExtractor: trackExtractor, sttSampleRate: sttSampleRate,
             onProgress: progressCallback
         )
-
-        modelStateLock.withLock { _modelsReady = false }
-        modelLoadingTask = nil
-        startLoadingModels()
 
         RecordingMetadataStore.setMicEchoSegmentsDropped(
             pipelineResult.micEchoSegmentsDropped, at: PathUtils.metaPath(for: mergedPath)

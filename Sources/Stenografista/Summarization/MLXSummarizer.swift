@@ -201,6 +201,10 @@ public final class MLXSummarizer: SummaryEngine, @unchecked Sendable {
         Log.info("Cleared MLX buffer cache", tag: "MLX")
     }
 
+    public var isLoaded: Bool {
+        taskLock.withLock { containerTask != nil }
+    }
+
     public func unload() {
         taskLock.withLock {
             containerTask = nil

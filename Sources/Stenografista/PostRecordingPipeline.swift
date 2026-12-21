@@ -93,6 +93,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private var _activeRetranscriber: Transcriber?
     private var _config: Config?
     private var _memoryPollTimer: DispatchSourceTimer?
+    var memoryAdmission: (UInt64) -> MemoryPressureGuard.Admission = MemoryPressureGuard.admission(requiredBytes:)
     private static let memoryPollInterval: TimeInterval = 30
 
     /// Add/replace a queued re-summarize request and persist it. Must be called on `queue`.
@@ -184,6 +185,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
         _isNotifyingStatusChange = true
         defer { _isNotifyingStatusChange = false }
+        releaseModelsIfIdle()
         let mem = currentMemoryAdmission()
         cachedStatus = Status(
             isTranscribing: _isTranscribing,
@@ -205,6 +207,17 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             transcriptionMemoryAvailable: mem.transcription
         )
         onStatusChange?()
+    }
+
+    private func releaseModelsIfIdle() {
+        guard !_isTranscribing, !_isSummarizing, !_isMerging, _activeRetranscriber == nil else { return }
+        if let transcriber, transcriber.modelsReady {
+            transcriber.unloadModels()
+            _transcriptionModelsReady = false
+        }
+        if let mlxEngine, mlxEngine.isLoaded {
+            mlxEngine.unload()
+        }
     }
 
     // MARK: - Init
@@ -412,7 +425,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     }
 
     private func deferTranscriptionIfLowMemory(_ mergedPath: String) -> Bool {
-        let admission = MemoryPressureGuard.admission(requiredBytes: transcriptionMinimumBytes)
+        let admission = memoryAdmission(transcriptionMinimumBytes)
         guard !admission.admitted else { return false }
         let reason = admission.shortfall
         log("Deferring transcription for \(mergedPath) — \(reason)")
