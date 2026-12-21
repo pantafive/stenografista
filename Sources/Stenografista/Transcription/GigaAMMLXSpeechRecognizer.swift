@@ -1,5 +1,6 @@
 import Foundation
 import GigaAM
+import MLX
 
 public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
     public static let defaultModel: GigaAMModel = .multilingualV2RNNT
@@ -129,6 +130,7 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
 
     public func unloadModels() {
         lock.withLock { transcriber = nil }
+        Memory.clearCache()
     }
 
     /// The app's speech regions keep words that the library's detector scores as pauses; regions over 30 s are

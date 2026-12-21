@@ -8,18 +8,7 @@ extension PostRecordingPipeline {
         hostVoiceprint: HostVoiceprintManager? = nil
     ) -> Transcriber {
         let pipeline = makePipeline(config: config, hostVoiceprint: hostVoiceprint, diarizer: NemotronSpeakerDiarizer())
-        let transcriber = Transcriber(pipeline: pipeline)
-        if let vad = pipeline.voiceActivityDetector {
-            Task.detached(priority: .userInitiated) {
-                do {
-                    try await vad.loadModel()
-                    Log.info("VAD model loaded", tag: "Pipeline")
-                } catch {
-                    Log.info("VAD model failed to load: \(error) — VAD will pass audio through unfiltered", tag: "Pipeline")
-                }
-            }
-        }
-        return transcriber
+        return Transcriber(pipeline: pipeline)
     }
 
     public static func makePipeline(

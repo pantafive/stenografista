@@ -3,6 +3,9 @@ import Foundation
 
 final class MockSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
     var loadModelsCallCount = 0
+    var unloadModelsCallCount = 0
+    private(set) var isLoaded = false
+    var loadGate: ((Int) async -> Void)?
     var transcribeCallCount = 0
     var shouldThrow = false
     var stubbedWords: [TranscriptionWord] = []
@@ -11,13 +14,17 @@ final class MockSpeechRecognizer: SpeechRecognizer, @unchecked Sendable {
     var callResults: [[TranscriptionWord]]?
     private var callIndex = 0
 
-    // swiftlint:disable:next async_without_await - mock conforming to SpeechRecognizer protocol
     func loadModels() async throws {
         loadModelsCallCount += 1
+        await loadGate?(loadModelsCallCount)
         if shouldThrow { throw MockTranscriptionError.loadFailed }
+        isLoaded = true
     }
 
-    func unloadModels() { /* no-op */ }
+    func unloadModels() {
+        unloadModelsCallCount += 1
+        isLoaded = false
+    }
 
     func transcribe(
         _ samples: [Float], sampleRate: Int, speechRanges: [Range<TimeInterval>]?
