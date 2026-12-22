@@ -1362,9 +1362,9 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                 self._progressStatus = nil
                 self._currentMergedPath = nil
                 switch result {
-                case .success(let title):
+                case .success:
                     self.clearCancelled(mergedPath: mergedPath)
-                    self.log("Title generated: '\(title)' for \(mergedPath)")
+                    self.log("Title generated for \(mergedPath)")
                 case .failure(let error):
                     self.failedPaths[mergedPath] = Date()
                     self.log("Title generation failed: \(error)")

@@ -11,24 +11,10 @@ public enum Log {
 
     private static let queue = DispatchQueue(label: "com.pantafive.stenografista.log")
 
-    private static var logFile: FileHandle?
+    private static var logFile: LogFile?
 
     public static func configure(file path: String?) {
-        queue.async {
-            try? logFile?.close()
-            logFile = path.flatMap(openForAppending)
-        }
-    }
-
-    private static func openForAppending(_ path: String) -> FileHandle? {
-        let dir = URL(fileURLWithPath: path).deletingLastPathComponent().path
-        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: path) {
-            FileManager.default.createFile(atPath: path, contents: nil)
-        }
-        let handle = FileHandle(forWritingAtPath: path)
-        _ = try? handle?.seekToEnd()
-        return handle
+        queue.async { logFile = path.flatMap { LogFile(path: $0) } }
     }
 
     public static func info(_ message: String, tag: String) {
@@ -36,7 +22,7 @@ public enum Log {
         let line = Data("[\(timestamp)] [\(tag)] \(message)\n".utf8)
         queue.async {
             try? FileHandle.standardError.write(contentsOf: line)
-            try? logFile?.write(contentsOf: line)
+            logFile?.append(line)
         }
     }
 
@@ -61,7 +47,7 @@ public enum Log {
             if suppressed > 0 { rendered += " (repeated \(suppressed)× since last shown)" }
             let line = Data("[\(formatter.string(from: now))] [\(tag)] \(rendered)\n".utf8)
             try? FileHandle.standardError.write(contentsOf: line)
-            try? logFile?.write(contentsOf: line)
+            logFile?.append(line)
         }
     }
 }

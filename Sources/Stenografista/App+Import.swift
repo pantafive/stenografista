@@ -51,12 +51,11 @@ extension App {
         importer.importFiles(urls, into: directory, autoSummary: config.summaryEnabled) { outcome in
             self.queue.async {
                 switch outcome {
-                case .imported(let mergedPath, let filename):
+                case .imported(let mergedPath, _):
                     self.ensurePipeline()
                     self.pipeline?.transcribe(mergedPath: mergedPath)
                     self.pipeline?.triggerScan()
                     self.notifyStateChange()
-                    self.log("Imported \(filename)")
                     NotificationCenter.default.post(name: Self.pipelineDidCompleteWorkNotification, object: nil)
                     completion(.success(Self.importedRecordingID(mergedPath: mergedPath)))
                 case .duplicate(let filename, let existing):

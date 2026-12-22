@@ -75,7 +75,7 @@ public final class ErrorReporter: ErrorReporting, @unchecked Sendable {
             let error = AppError(kind: kind, message: message, hint: hint)
             self.errors[kind] = error
             self.refreshSnapshot()
-            Log.info("Error reported: [\(kind.displayName)] \(message)", tag: "ErrorReporter")
+            Log.info("Error reported: \(kind.displayName)", tag: "ErrorReporter")
 
             if !self.notifiedKinds.contains(kind) {
                 self.notifiedKinds.insert(kind)

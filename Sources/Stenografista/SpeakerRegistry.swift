@@ -524,7 +524,7 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
                 valid[best.id] = person
                 absorbed += 1
                 Log.info(
-                    "Migration: absorbed unlabeled twin \(twin.id) into \(person.label ?? "?") (similarity=\(best.similarity))",
+                    "Migration: absorbed unlabeled twin \(twin.id) into \(best.id) (similarity=\(best.similarity))",
                     tag: "SpeakerRegistry"
                 )
             }

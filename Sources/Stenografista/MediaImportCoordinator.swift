@@ -66,10 +66,11 @@ public final class MediaImportCoordinator: @unchecked Sendable {
             let fm = FileManager.default
             try fm.moveItem(at: staging.appendingPathComponent(metaName), to: URL(fileURLWithPath: PathUtils.metaPath(for: mergedPath)))
             try fm.moveItem(at: stagedAudio, to: URL(fileURLWithPath: mergedPath))
-            Log.info("Imported \(filename) → \(mergedName) (\(String(format: "%.1f", probe.duration)) s)", tag: "Import")
+            Log.info("Imported \(mergedName) (\(String(format: "%.1f", probe.duration)) s)", tag: "Import")
             return .imported(mergedPath: mergedPath, filename: filename)
         } catch {
-            Log.info("Import of \(filename) failed: \(error.localizedDescription)", tag: "Import")
+            let reason = error as NSError
+            Log.info("Import failed: \(reason.domain) \(reason.code)", tag: "Import")
             return .failed(filename: filename, reason: error.localizedDescription)
         }
     }
