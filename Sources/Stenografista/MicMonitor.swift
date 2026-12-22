@@ -9,7 +9,7 @@ final class MicMonitor: MicMonitoring {
     private let micUsers: () -> [TriggeringApp]
     private let queue = DispatchQueue(label: "com.pantafive.stenografista.mic-monitor")
     private var monitoredDevices: Set<AudioObjectID> = []
-    private var isActive = false
+    private(set) var isActive = false
     private var debounceWorkItem: DispatchWorkItem?
     private var isMonitoring = false
 
@@ -141,6 +141,7 @@ final class MicMonitor: MicMonitoring {
             log("Polling detected deactivation — no call app using mic")
             delegate?.micMonitorDidDetectDeactivation()
         } else {
+            isActive = true
             isPolling = false
             pollInProgress = false
         }

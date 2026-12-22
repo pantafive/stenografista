@@ -117,6 +117,7 @@ private func awaitState(_ app: App, _ expected: App.State, timeout: TimeInterval
     let factory = MockRecordingFactory()
     let config = makeConfig(gracePeriodSeconds: 0.1)
     let app = App(config: config, micMonitor: monitor, factory: factory)
+    app.externalAppsUsingMic = { [] }
 
     try app.start()
     monitor.simulateActivation()
