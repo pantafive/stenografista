@@ -36,6 +36,7 @@ final class AccentMenuItemView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        window?.allowsToolTipsWhenApplicationIsInactive = true
         resize()
     }
 
@@ -51,6 +52,7 @@ final class AccentMenuItemView: NSView {
         setFrameSize(NSSize(width: max(frame.width, ceil(width)), height: height))
         setAccessibilityRole(.menuItem)
         setAccessibilityLabel(item.attributedTitle?.string ?? item.title)
+        if toolTip != item.toolTip { toolTip = item.toolTip }
         needsDisplay = true
     }
 

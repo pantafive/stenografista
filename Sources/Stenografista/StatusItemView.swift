@@ -374,7 +374,7 @@ final class StatusItemView: NSView {
         popoverDetail = nil
         if let detail = text.detail {
             let label = NSTextField(wrappingLabelWithString: detail)
-            label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            label.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
             label.textColor = .secondaryLabelColor
             label.maximumNumberOfLines = 0
             label.preferredMaxLayoutWidth = textWidth

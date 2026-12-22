@@ -32,3 +32,8 @@ import Testing
     ]
     #expect(AudioProcessQuery.excludingMicMonitors(apps).map(\.bundleID) == ["com.tinyspeck.slackmacgap.helper"])
 }
+
+@Test func helperProcessIsNamedAfterItsApp() {
+    let helper = AudioProcessQuery.appName(bundleID: "com.apple.finder.helper")
+    #expect(helper == AudioProcessQuery.appName(bundleID: "com.apple.finder"))
+}

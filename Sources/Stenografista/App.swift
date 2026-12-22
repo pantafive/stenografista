@@ -52,6 +52,8 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var _recordingAppName: String?
     var _notice: AppNotice?
     var _isHoldingAfterMicRelease = false
+    var _isRecordingUntilStopped = false
+    var _endedCall: EndedCall?
     var _systemAudioTestRunning = false
     let importer = MediaImportCoordinator()
     let mediaImportJobs = MediaImportJobs()
@@ -159,7 +161,9 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             recordingAppName: _state == .recording || _state == .stopping ? _recordingAppName : nil,
             isHoldingAfterMicRelease: _state == .recording && _isHoldingAfterMicRelease,
             processingPath: pipelineStatus?.isBusy == true ? pipelineStatus?.currentMergedPath : nil,
-            notice: _notice
+            notice: _notice,
+            isRecordingUntilStopped: _isRecordingUntilStopped,
+            endedCall: _state == .recording ? _endedCall : nil
         )
     }
 
@@ -239,6 +243,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             isMonitoring: _isMonitoring,
             suppressRecording: suppressRecording,
             recordingConfirmed: _recordingConfirmed,
+            isRecordingUntilStopped: _isRecordingUntilStopped,
             consentTimeoutSeconds: _consentTimeout,
             gracePeriodSeconds: _config.gracePeriodSeconds
         )
@@ -247,6 +252,8 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
         if newState == .idle {
             _recordingAppName = nil
             _isHoldingAfterMicRelease = false
+            _isRecordingUntilStopped = false
+            _endedCall = nil
         }
         for action in actions { execute(action) }
     }
@@ -276,7 +283,8 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             startRecording()
         case .startManualRecording:
             pendingTriggeringApp = nil
-            startRecording(autoStop: !externalAppsUsingMic().isEmpty)
+            let onCall = CallApps.families(triggering: nil, holders: externalAppsUsingMic(), excluding: blacklist.blacklistedBundleIDs)
+            startRecording(autoStop: !onCall.isEmpty)
         case .stopRecording:
             stopRecordingAsync()
         case .discardRecording:

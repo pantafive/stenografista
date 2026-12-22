@@ -8,12 +8,20 @@ public struct AppControlPresentation: Equatable {
     public let phase: Phase
     public let statusTitle: String
     public let lastDecisionTitle: String?
+    private var isRecordingUntilStopped = false
 
     public var canStart: Bool { phase == .idle || phase == .pendingConsent }
     public var showsStop: Bool { phase == .recording || phase == .stopping }
     public var canStop: Bool { phase == .recording }
     public var canDiscard: Bool { showsStop }
     public var canIgnoreCall: Bool { phase == .pendingConsent }
+
+    public var stopTitle: String { isRecordingUntilStopped ? "Stop Manual Recording" : "Stop Recording" }
+    public var stopToolTip: String? {
+        guard isRecordingUntilStopped else { return nil }
+        return "You started this recording by hand, so Stenografista can\u{2019}t tell when it should stop. "
+            + "It keeps recording until you stop it."
+    }
 
     public init(_ s: AppState) {
         switch s.state {
@@ -31,6 +39,7 @@ public struct AppControlPresentation: Equatable {
             statusTitle = Self.idleStatusTitle(s)
         }
         lastDecisionTitle = s.lastDecision?.menuTitle()
+        isRecordingUntilStopped = s.isRecordingUntilStopped
     }
 
     public static let starting = Self(phase: .idle, statusTitle: "Starting...", lastDecisionTitle: nil)

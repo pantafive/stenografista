@@ -74,7 +74,7 @@ struct SidebarStatusTests {
     @Test func recordingShowsAppAndElapsed() {
         let status = SidebarStatus.make(state(.recording, appName: "Zoom"), elapsed: 4770)
         #expect(status.title == "Recording \u{00B7} Zoom")
-        #expect(status.detail == "1:19:30")
+        #expect(status.detail == "1:19:30 \u{00B7} stops when the call ends")
         #expect(status.actions == [.stop, .discard])
         #expect(status.prominent == .stop)
         #expect(status.stopEnabled)
@@ -84,9 +84,19 @@ struct SidebarStatusTests {
         #expect(SidebarStatus.make(state(.recording)).title == "Recording \u{00B7} Manual")
     }
 
+    @Test func recordingUntilStoppedSaysSo() {
+        var manual = state(.recording)
+        manual.isRecordingUntilStopped = true
+        let status = SidebarStatus.make(manual, elapsed: 2830)
+        #expect(status.title == "Recording \u{00B7} Manual")
+        #expect(status.detail == "47:10 \u{00B7} stops only when you stop it")
+        #expect(status.badge == "47:10")
+    }
+
     @Test func stoppingDisablesStop() {
-        let status = SidebarStatus.make(state(.stopping, appName: "Zoom"))
+        let status = SidebarStatus.make(state(.stopping, appName: "Zoom"), elapsed: 2830)
         #expect(status.title == "Stopping\u{2026}")
+        #expect(status.detail == "47:10")
         #expect(!status.stopEnabled)
     }
 

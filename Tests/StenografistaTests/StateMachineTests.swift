@@ -10,6 +10,7 @@ private func makeContext(
     isMonitoring: Bool = true,
     suppressRecording: Bool = false,
     recordingConfirmed: Bool = true,
+    isRecordingUntilStopped: Bool = false,
     consentTimeoutSeconds: TimeInterval = 30,
     gracePeriodSeconds: TimeInterval = 5
 ) -> StateMachine.Context {
@@ -17,6 +18,7 @@ private func makeContext(
         isMonitoring: isMonitoring,
         suppressRecording: suppressRecording,
         recordingConfirmed: recordingConfirmed,
+        isRecordingUntilStopped: isRecordingUntilStopped,
         consentTimeoutSeconds: consentTimeoutSeconds,
         gracePeriodSeconds: gracePeriodSeconds
     )
@@ -161,6 +163,13 @@ private func makeContext(
     #expect(actions.contains(SMA.clearSuppression))
     #expect(actions.contains(SMA.startGracePeriod(5)))
     #expect(actions.contains(SMA.notifyStateChange))
+}
+
+@Test func smRecordingUntilStoppedOutlivesTheMic() {
+    let ctx = makeContext(isRecordingUntilStopped: true)
+    let (state, actions) = StateMachine.transition(from: .recording, on: .micDeactivated, context: ctx)
+    #expect(state == .recording)
+    #expect(actions == [SMA.setMicActive(false)])
 }
 
 @Test func smRecordingManualStop() {

@@ -127,6 +127,14 @@ extension App {
         }
     }
 
+    public func micMonitorDidChangeEndedCall(_ call: EndedCall?) {
+        queue.async { [weak self] in
+            guard let self, self._isRecordingUntilStopped else { return }
+            self._endedCall = call
+            self.notifyStateChange()
+        }
+    }
+
     public func micMonitorDidDetectDeactivation() {
         queue.async { [weak self] in
             guard let self else { return }
@@ -175,6 +183,7 @@ extension App {
             pendingTriggeringApp = nil
             _recordingAppName = triggeringApp?.name
             _isHoldingAfterMicRelease = false
+            _isRecordingUntilStopped = !autoStop
             let sourceApp = triggeringApp.map {
                 RecordingMetadata.SourceApp(bundleID: $0.bundleID, name: $0.name)
             }
@@ -228,12 +237,13 @@ extension App {
                 log("Failed to start mic recorder: \(error.localizedDescription)")
             }
 
+            let session = result.session
             if autoStop {
-                let session = result.session
                 micMonitor.startDeactivationPolling(callFamilies: callFamilies) { session.systemSoundHeardAt }
                 log("Recording started, stops when \(callFamilies.isEmpty ? "every app" : callFamilies.joined(separator: ", ")) releases the mic")
             } else {
-                log("Recording started (manual, no mic user — stops only on user action)")
+                micMonitor.startCallWatch(excluding: blacklist.blacklistedBundleIDs) { session.systemSoundHeardAt }
+                log("Recording started (manual, no call — stops only on user action)")
             }
         } catch {
             log("Failed to start recording session: \(error.localizedDescription)")

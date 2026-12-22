@@ -74,10 +74,12 @@ public struct SidebarStatus: Equatable {
     private static func recording(_ s: AppState, elapsed: TimeInterval?) -> Self {
         let stopping = s.state == .stopping
         let title = stopping ? "Stopping\u{2026}" : "Recording \u{00B7} \(s.recordingAppName ?? "Manual")"
-        var status = Self(tone: .recording, title: title, detail: elapsed.map(elapsedText),
+        let time = elapsed.map(elapsedText)
+        let stopRule = s.isRecordingUntilStopped ? "stops only when you stop it" : "stops when the call ends"
+        var status = Self(tone: .recording, title: title, detail: stopping ? time : time.map { "\($0) \u{00B7} \(stopRule)" },
                           actions: [.stop, .discard], prominent: .stop, stopEnabled: !stopping)
         status.label = stopping ? title : "Recording"
-        status.badge = elapsed.map(elapsedText)
+        status.badge = time
         status.compact = status.badge ?? status.label
         if !stopping, let problem = recordingProblem(in: s.errors) {
             status.tone = .warning
