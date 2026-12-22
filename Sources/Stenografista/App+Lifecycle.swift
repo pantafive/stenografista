@@ -197,7 +197,7 @@ extension App {
         pipeline?.onStatusChange = { [weak self] in
             guard let self else { return }
             self.queue.async { self.notifyStateChange() }
-            let mergedPath = pipeline?.cachedCurrentMergedPath
+            let mergedPath = pipeline?.cachedStatus.currentMergedPath
             NotificationCenter.default.post(
                 name: Self.pipelineDidChangeStatusNotification, object: nil,
                 userInfo: mergedPath.map { ["currentMergedPath": $0] }

@@ -86,9 +86,7 @@ public protocol PostRecordingPipelining: AnyObject {
 
     var isBusy: Bool { get }
 
-    var cachedCurrentMergedPath: String? { get }
-
-    /// Lock-free status snapshot. Readable from any thread without blocking.
+    /// Latest published status. Readable from any thread without waiting for the pipeline queue.
     var cachedStatus: PostRecordingPipeline.Status { get }
 
     // MARK: Callbacks (set by App)

@@ -50,7 +50,6 @@ final class MockPostRecordingPipeline: PostRecordingPipelining {
 
     var speakerRegistry: SpeakerRegistering?
     var isBusy: Bool { false }
-    var cachedCurrentMergedPath: String?
     var cachedStatus: PostRecordingPipeline.Status {
         status
     }

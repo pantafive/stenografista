@@ -285,7 +285,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                 let status = self.app?.pipeline?.cachedStatus
                 let processingThis = status?.currentMergedPath == item.mergedPath
                 let queuedThis = status?.queuedResummarizePaths.contains(item.mergedPath) ?? false
-                let message = self.pendingMessage(for: item, tab: self.detailTab)
+                let message = self.pendingMessage(for: item, tab: self.detailTab, status: status)
                 guard processingThis != self.lastPipelineProcessingThis
                     || queuedThis != self.lastPipelineQueuedThis
                     || message != self.lastPendingMessage else { return }
@@ -1386,17 +1386,17 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         let mergedPath = item.mergedPath
 
         let pipelineProcessingThis = lastPipelineProcessingThis
-        let pendingMessage = self.pendingMessage(for: item, tab: tab)
+        let status = app?.pipeline?.cachedStatus
+        let pendingMessage = self.pendingMessage(for: item, tab: tab, status: status)
         let summariesOff = app?.config.summaryEnabled == false
 
         let hostName = app?.config.hostName
-        let pipeline = app?.pipeline
 
         // One ordered render step; splitting it would scatter the weak-self handoff.
         // swiftlint:disable:next closure_body_length
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let pipelineQueuedThis = pipeline?.cachedStatus.queuedResummarizePaths.contains(mergedPath) ?? false
-            let waitingForMemory = !(pipeline?.cachedStatus.summaryMemoryAvailable ?? true)
+            let pipelineQueuedThis = status?.queuedResummarizePaths.contains(mergedPath) ?? false
+            let waitingForMemory = !(status?.summaryMemoryAvailable ?? true)
             let metaPath = PathUtils.metaPath(for: mergedPath)
             let metadata = RecordingMetadataStore.load(from: metaPath)
             let info = SpeakerNameResolver.resolveWithColors(
