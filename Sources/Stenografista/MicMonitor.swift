@@ -5,6 +5,8 @@ final class MicMonitor: MicMonitoring {
     weak var delegate: MicMonitorDelegate?
 
     private let config: Config
+    private let pollInterval: TimeInterval
+    private let micUsers: () -> [TriggeringApp]
     private let queue = DispatchQueue(label: "com.pantafive.stenografista.mic-monitor")
     private var monitoredDevices: Set<AudioObjectID> = []
     private var isActive = false
@@ -23,8 +25,14 @@ final class MicMonitor: MicMonitoring {
     private var micReleasedAt: Date?
     private var callAudioHeardAt: () -> Date? = { nil }
 
-    init(config: Config) {
+    init(
+        config: Config,
+        pollInterval: TimeInterval = 5,
+        micUsers: @escaping () -> [TriggeringApp] = { AudioProcessQuery.appsUsingMicInput(verbose: false) }
+    ) {
         self.config = config
+        self.pollInterval = pollInterval
+        self.micUsers = micUsers
     }
 
     // swiftlint:disable:next unneeded_throws_rethrows - required by MicMonitoring protocol
@@ -82,13 +90,13 @@ final class MicMonitor: MicMonitoring {
             self.callAudioHeardAt = callAudioHeardAt
 
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now() + 5.0, repeating: 5.0)
+            timer.schedule(deadline: .now() + self.pollInterval, repeating: self.pollInterval)
             timer.setEventHandler { [weak self] in
                 self?.pollOnce()
             }
             timer.resume()
             self.pollingTimer = timer
-            log("Deactivation polling started (5s interval, process-level query)")
+            log("Deactivation polling started (\(self.pollInterval)s interval, process-level query)")
         }
     }
 
@@ -111,7 +119,7 @@ final class MicMonitor: MicMonitoring {
         pollInProgress = true
         isPolling = true
 
-        let externalApps = CallApps.holding(AudioProcessQuery.appsUsingMicInput(verbose: false), families: callFamilies)
+        let externalApps = CallApps.holding(micUsers(), families: callFamilies)
         let anyExternalActive = !externalApps.isEmpty
         callAppBundleIDs.formUnion(externalApps.map(\.bundleID))
         delegate?.micMonitorDidPoll(callApps: callAppBundleIDs)
@@ -130,7 +138,6 @@ final class MicMonitor: MicMonitoring {
             isActive = false
             isPolling = false
             pollInProgress = false
-            stopDeactivationPollingInternal()
             log("Polling detected deactivation — no call app using mic")
             delegate?.micMonitorDidDetectDeactivation()
         } else {
