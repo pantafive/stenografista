@@ -102,6 +102,33 @@ import Testing
     #expect(!server.isConnected)
 }
 
+@Test func bridgeServerReleasesTheObjectsOfAMessageBeforeTheNextOne() throws {
+    final class Probe: @unchecked Sendable {
+        weak var object: NSObject?
+        var uses = 0
+    }
+    let probe = Probe()
+    let socketPath = FileManager.default.temporaryDirectory.appendingPathComponent("b\(UUID().uuidString.prefix(8)).sock").path
+    let server = BrowserBridgeServer(store: CallTimelineStore(), socketPath: socketPath)
+    server.onConnectionChange = { _ in
+        let object = NSObject()
+        probe.object = object
+        probe.uses += 1
+        _ = Unmanaged.passRetained(object).autorelease()
+    }
+    #expect(server.start())
+    defer { server.stop() }
+    let fd = try #require(BrowserBridge.connectSocket(socketPath))
+    defer { close(fd) }
+    let reader = BrowserBridge.LineReader(fd: fd)
+    for type in ["hello", "ping"] {
+        #expect(BrowserBridge.writeAll(fd, try #require(BrowserBridge.line(["type": type]))))
+        _ = try #require(reader.next())
+    }
+    #expect(probe.uses == 1)
+    #expect(probe.object == nil)
+}
+
 @Test func extensionHintOffersTheCallBrowserUntilItsExtensionIsSeenOrDismissed() throws {
     let suite = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     let defaults = try #require(UserDefaults(suiteName: suite))

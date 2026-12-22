@@ -65,6 +65,13 @@ public enum BrowserBridge {
         }
     }
 
+    /// For threads without a run loop: nothing else releases the temporary objects of a message.
+    public static func forEachMessage(from next: () -> Data?, _ handle: (Data) -> Void) {
+        while let message = next() {
+            autoreleasepool { handle(message) }
+        }
+    }
+
     // MARK: - Line framing on the app socket
 
     public final class LineReader {
@@ -249,9 +256,7 @@ public final class BrowserBridgeHost: @unchecked Sendable {
     public func run() -> Never {
         signal(SIGPIPE, SIG_IGN)
         Thread.detachNewThread { [self] in connectLoop() }
-        while let message = BrowserBridge.readFrame(input) {
-            forward(message)
-        }
+        BrowserBridge.forEachMessage(from: { BrowserBridge.readFrame(input) }, forward)
         exit(0)
     }
 
@@ -304,8 +309,8 @@ public final class BrowserBridgeHost: @unchecked Sendable {
         for message in replay { BrowserBridge.writeAll(fd, message + Data([0x0A])) }
         appWriteLock.unlock()
         let reader = BrowserBridge.LineReader(fd: fd)
-        while let line = reader.next() {
-            guard var object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+        BrowserBridge.forEachMessage(from: reader.next) { line in
+            guard var object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
             object["connected"] = true
             toBrowser(object)
         }
