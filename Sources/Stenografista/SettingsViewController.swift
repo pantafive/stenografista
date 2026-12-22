@@ -43,7 +43,7 @@ public final class SettingsViewController: NSObject {
     private var preventSleepSwitch: NSSwitch?
     private var autoCleanPopup: NSPopUpButton?
     private var keepWAVSwitch: NSSwitch?
-    private var saveSummaryDebugSwitch: NSSwitch?
+    private var saveDebugFilesSwitch: NSSwitch?
     private var systemAudioStatusLabel: NSTextField?
     private var systemAudioTestButton: NSButton?
     private var systemAudioTestInFlight = false
@@ -168,9 +168,9 @@ public final class SettingsViewController: NSObject {
         systemAudioStatusLabel = audioRow.detail
 
         let keepWAV = makeSwitch(#selector(toggleKeepWAV), "Keep WAV files")
-        let debug = makeSwitch(#selector(toggleSaveSummaryDebug), "Save summary debug log")
+        let debug = makeSwitch(#selector(toggleSaveDebugFiles), "Save debug files")
         keepWAVSwitch = keepWAV
-        saveSummaryDebugSwitch = debug
+        saveDebugFilesSwitch = debug
 
         return SettingsForm.stack([
             SettingsForm.group([
@@ -185,7 +185,8 @@ public final class SettingsViewController: NSObject {
             ]),
             SettingsForm.group([
                 SettingsForm.row("Keep WAV files", control: keepWAV).view,
-                SettingsForm.row("Save summary debug log", control: debug).view
+                SettingsForm.row("Save debug files", detail: "For troubleshooting. They contain the text of your calls.",
+                                 control: debug).view
             ])
         ])
     }
@@ -489,7 +490,7 @@ public final class SettingsViewController: NSObject {
         }
         refreshSystemAudioTest()
         keepWAVSwitch?.state = config.keepWAVFiles ? .on : .off
-        saveSummaryDebugSwitch?.state = config.saveSummaryDebug ? .on : .off
+        saveDebugFilesSwitch?.state = config.saveDebugFiles ? .on : .off
         mcpServerSwitch?.state = config.mcpServerEnabled ? .on : .off
         for (agent, toggle, detail) in agentSwitches {
             let installed = agentRegistrar.isInstalled(agent)
@@ -555,8 +556,8 @@ public final class SettingsViewController: NSObject {
         app?.setKeepWAVFiles(keepWAVSwitch?.state == .on)
     }
 
-    @objc private func toggleSaveSummaryDebug() {
-        app?.setSaveSummaryDebug(saveSummaryDebugSwitch?.state == .on)
+    @objc private func toggleSaveDebugFiles() {
+        app?.setSaveDebugFiles(saveDebugFilesSwitch?.state == .on)
     }
 
     private func refreshSystemAudioTest() {

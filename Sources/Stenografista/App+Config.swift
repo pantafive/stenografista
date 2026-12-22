@@ -139,13 +139,13 @@ extension App {
         }
     }
 
-    public func setSaveSummaryDebug(_ enabled: Bool) {
+    public func setSaveDebugFiles(_ enabled: Bool) {
         queue.async { [weak self] in
             guard let self else { return }
-            self._config.saveSummaryDebug = enabled
+            self._config.saveDebugFiles = enabled
             self._cachedConfig = self._config
             ConfigStore.save(self._config)
-            self.pipeline?.setSaveSummaryDebug(enabled)
+            self.pipeline?.setSaveDebugFiles(enabled)
             self.notifyStateChange()
         }
     }

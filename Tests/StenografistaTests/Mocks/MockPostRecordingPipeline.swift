@@ -83,6 +83,6 @@ final class MockPostRecordingPipeline: PostRecordingPipelining {
     func setSummaryPrompt(_: SummaryPrompt) { /* no-op */ }
     func setSummaryCustomPrompt(_: String?) { /* no-op */ }
     func setSummaryLanguage(_: String?) { /* no-op */ }
-    func setSaveSummaryDebug(_: Bool) { /* no-op */ }
+    func setSaveDebugFiles(_: Bool) { /* no-op */ }
     func setHostName(_: String?) { /* no-op */ }
 }

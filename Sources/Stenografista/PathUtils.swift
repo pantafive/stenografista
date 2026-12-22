@@ -1,6 +1,8 @@
 import Foundation
 
 public enum PathUtils {
+    static let transcriptDebugSuffixes = ["attribution_debug", "reconstruction_debug"]
+
     public static func timestampPrefix(fromMicFilename filename: String) -> String {
         if let range = filename.range(of: "_mic.wav") {
             return String(filename[filename.startIndex..<range.lowerBound])

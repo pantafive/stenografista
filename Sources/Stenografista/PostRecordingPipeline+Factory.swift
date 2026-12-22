@@ -8,7 +8,7 @@ extension PostRecordingPipeline {
         hostVoiceprint: HostVoiceprintManager? = nil
     ) -> Transcriber {
         let pipeline = makePipeline(config: config, hostVoiceprint: hostVoiceprint, diarizer: NemotronSpeakerDiarizer())
-        return Transcriber(pipeline: pipeline)
+        return Transcriber(pipeline: pipeline, savesDebugFiles: config.saveDebugFiles)
     }
 
     public static func makePipeline(
@@ -70,7 +70,7 @@ extension PostRecordingPipeline {
             customPrompt: config.summaryCustomPrompt,
             summaryLanguage: config.summaryLanguage,
             summaryModel: config.summaryModel,
-            saveSummaryDebug: config.saveSummaryDebug
+            saveSummaryDebug: config.saveDebugFiles
         )
         summarizer.setHostName(config.hostName)
         return (summarizer, mlxEngine)

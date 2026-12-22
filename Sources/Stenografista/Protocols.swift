@@ -121,7 +121,7 @@ public protocol PostRecordingPipelining: AnyObject {
     func setSummaryPrompt(_ preset: SummaryPrompt)
     func setSummaryCustomPrompt(_ prompt: String?)
     func setSummaryLanguage(_ language: String?)
-    func setSaveSummaryDebug(_ enabled: Bool)
+    func setSaveDebugFiles(_ enabled: Bool)
     func setHostName(_ name: String?)
 }
 

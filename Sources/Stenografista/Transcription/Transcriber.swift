@@ -38,12 +38,22 @@ public final class Transcriber: @unchecked Sendable {
     private var inflightTask: Task<Void, Never>?
     private let inflightTaskLock = NSLock()
 
+    private let debugFilesLock = NSLock()
+    private var _savesDebugFiles: Bool
+
+    var savesDebugFiles: Bool {
+        get { debugFilesLock.withLock { _savesDebugFiles } }
+        set { debugFilesLock.withLock { _savesDebugFiles = newValue } }
+    }
+
     public init(
         pipeline: TranscriptionPipeline,
-        trackExtractor: TrackExtracting = TrackExtractor()
+        trackExtractor: TrackExtracting = TrackExtractor(),
+        savesDebugFiles: Bool = false
     ) {
         self.pipeline = pipeline
         self.trackExtractor = trackExtractor
+        self._savesDebugFiles = savesDebugFiles
     }
 
     public convenience init(
@@ -233,14 +243,8 @@ public final class Transcriber: @unchecked Sendable {
         )
         log("Reconstruction: \(rawSegments.count) segments → \(reconstructed.count) segments (\(debugEntries.count) decisions)")
 
-        if !debugEntries.isEmpty {
-            let debugPath = PathUtils.derivedPath(from: mergedPath, suffix: "reconstruction_debug", ext: "json")
-            Self.writeReconstructionDebug(debugEntries, to: debugPath)
-        }
-
-        if let attrDebug = pipelineResult.attributionDebug {
-            let attrPath = PathUtils.derivedPath(from: mergedPath, suffix: "attribution_debug", ext: "json")
-            Self.writeAttributionDebug(attrDebug, to: attrPath)
+        if savesDebugFiles {
+            Self.writeDebugFiles(debugEntries, attribution: pipelineResult.attributionDebug, mergedPath: mergedPath)
         }
 
         let result = TranscriptionResult(
@@ -289,14 +293,8 @@ public final class Transcriber: @unchecked Sendable {
         )
         log("Reconstruction: \(rawSegments.count) segments → \(reconstructed.count) segments (\(debugEntries.count) decisions)")
 
-        if !debugEntries.isEmpty {
-            let debugPath = PathUtils.derivedPath(from: mergedPath, suffix: "reconstruction_debug", ext: "json")
-            Self.writeReconstructionDebug(debugEntries, to: debugPath)
-        }
-
-        if let attrDebug = pipelineResult.attributionDebug {
-            let attrPath = PathUtils.derivedPath(from: mergedPath, suffix: "attribution_debug", ext: "json")
-            Self.writeAttributionDebug(attrDebug, to: attrPath)
+        if savesDebugFiles {
+            Self.writeDebugFiles(debugEntries, attribution: pipelineResult.attributionDebug, mergedPath: mergedPath)
         }
 
         let result = TranscriptionResult(
@@ -396,7 +394,20 @@ public final class Transcriber: @unchecked Sendable {
         )
     }
 
-    // MARK: - Reconstruction Debug Output
+    // MARK: - Debug Files
+
+    private static func writeDebugFiles(
+        _ reconstruction: [ReconstructionDebugEntry], attribution: AttributionDebugReport?, mergedPath: String
+    ) {
+        if !reconstruction.isEmpty {
+            let path = PathUtils.derivedPath(from: mergedPath, suffix: "reconstruction_debug", ext: "json")
+            writeReconstructionDebug(reconstruction, to: path)
+        }
+        if let attribution {
+            let path = PathUtils.derivedPath(from: mergedPath, suffix: "attribution_debug", ext: "json")
+            writeAttributionDebug(attribution, to: path)
+        }
+    }
 
     static func writeReconstructionDebug(_ entries: [ReconstructionDebugEntry], to path: String) {
         let encoder = JSONEncoder()

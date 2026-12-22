@@ -110,9 +110,8 @@ public enum AudioCleanup {
         return [
             mergedPath,
             dirURL.appendingPathComponent("\(prefix)_mic.wav").path,
-            dirURL.appendingPathComponent("\(prefix)_system.wav").path,
-            PathUtils.derivedPath(from: mergedPath, suffix: "reconstruction_debug", ext: "json")
-        ]
+            dirURL.appendingPathComponent("\(prefix)_system.wav").path
+        ] + PathUtils.transcriptDebugSuffixes.map { PathUtils.derivedPath(from: mergedPath, suffix: $0, ext: "json") }
     }
 
     // MARK: - Immediate cleanup
