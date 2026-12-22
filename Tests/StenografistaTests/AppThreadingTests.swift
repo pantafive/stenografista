@@ -1,4 +1,5 @@
 import Foundation
+import os
 @testable import Stenografista
 import Testing
 
@@ -72,4 +73,27 @@ import Testing
     let result = expectation.wait(timeout: .now() + 2.0)
     #expect(result == .success)
     #expect(readConfig != nil)
+}
+
+@Test func settingsStayWholeWhileOtherThreadsReadThem() {
+    let directory = "/tmp/test-threading-settings"
+    let app = App(config: Config(outputDirectory: directory), micMonitor: MockMicMonitor(), factory: MockRecordingFactory())
+    let changes = 20_000
+    let wrongReads = OSAllocatedUnfairLock(initialState: 0)
+
+    app.queue.async {
+        for change in 1...changes {
+            app._config.hostName = "A name long enough for the heap \(change)"
+            app._cachedConfig = app._config
+        }
+    }
+    DispatchQueue.concurrentPerform(iterations: 2) { _ in
+        for _ in 0..<changes where app.config.outputDirectory != directory {
+            wrongReads.withLock { $0 += 1 }
+        }
+    }
+    app.queue.sync { /* wait for the last change */ }
+
+    #expect(wrongReads.withLock { $0 } == 0)
+    #expect(app.config.hostName == "A name long enough for the heap \(changes)")
 }
