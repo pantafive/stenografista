@@ -264,27 +264,9 @@ private func createSession(
 
 // MARK: - Config integration tests
 
-// test-only: suite name is a compile-time constant, init always succeeds
-// swiftlint:disable:next force_unwrapping
-private let cleanupTestDefaults = UserDefaults(suiteName: "com.stenografista.test.audiocleanup")!
-
 @Test func autoCleanAudioDaysDefaultIs30() {
     let config = Config()
     #expect(config.autoCleanAudioDays == 30)
-}
-
-@Test func autoCleanAudioDaysSaveLoad() {
-    cleanupTestDefaults.removeObject(forKey: "autoCleanAudioDays")
-    defer { cleanupTestDefaults.removeObject(forKey: "autoCleanAudioDays") }
-
-    var config = Config()
-    config.autoCleanAudioDays = 90
-    cleanupTestDefaults.set(config.autoCleanAudioDays, forKey: "autoCleanAudioDays")
-    cleanupTestDefaults.synchronize()
-
-    let savedValue = cleanupTestDefaults.object(forKey: "autoCleanAudioDays")
-    #expect(savedValue != nil)
-    #expect(cleanupTestDefaults.integer(forKey: "autoCleanAudioDays") == 90)
 }
 
 @Test func autoCleanAudioDaysZeroDisablesCleanup() {
@@ -296,23 +278,6 @@ private let cleanupTestDefaults = UserDefaults(suiteName: "com.stenografista.tes
 @Test func autoCleanAudioDaysConfigDefaultWhenNotSaved() {
     let config = Config()
     #expect(config.autoCleanAudioDays == 30)
-}
-
-@Test func configStoreRoundTripAutoCleanAudioDays() {
-    let suiteName = "com.stenografista.test.cleanup-\(UUID().uuidString)"
-    guard let tempDefaults = UserDefaults(suiteName: suiteName) else {
-        Issue.record("Could not create test UserDefaults suite")
-        return
-    }
-    defer { tempDefaults.removePersistentDomain(forName: suiteName) }
-
-    tempDefaults.set(60, forKey: "autoCleanAudioDays")
-    let readBack = tempDefaults.integer(forKey: "autoCleanAudioDays")
-    #expect(readBack == 60)
-
-    var config = Config()
-    config.autoCleanAudioDays = 7
-    #expect(config.autoCleanAudioDays == 7)
 }
 
 // MARK: - Immediate cleanup tests

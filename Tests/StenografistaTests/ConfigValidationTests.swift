@@ -12,12 +12,9 @@ private func clearValidationDefaults() {
     }
 }
 
-// MARK: - ConfigStore Boundary Validation Tests
+// MARK: - ConfigStore Boundary Validation Tests (serialized with the persistence tests — shared UserDefaults)
 
-@Suite(.serialized)
-struct ConfigValidationTests {
-    init() { clearValidationDefaults() }
-
+extension ConfigPersistenceTests {
     // MARK: gracePeriodSeconds (0...120)
 
     @Test func gracePeriodNegativeClampedToZero() {

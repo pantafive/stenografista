@@ -103,9 +103,9 @@ import Testing
 }
 
 @Test func extensionHintOffersTheCallBrowserUntilItsExtensionIsSeenOrDismissed() throws {
-    let suite = "extension-offer-\(UUID().uuidString)"
+    let suite = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+    defer { try? FileManager.default.removeItem(atPath: suite + ".plist") }
     let family: (String) -> BrowserExtensionOffer.Browser? = { id in
         id == "org.mozilla.firefox" ? .firefox : BrowserBridge.isChromium(bundleID: id) ? .chrome : nil
     }

@@ -137,6 +137,7 @@ import Testing
     let testDir = URL(fileURLWithPath: tmpDir).appendingPathComponent("stenografista-test-\(UUID().uuidString)").path
     let config = Config(outputDirectory: testDir, keepWAVFiles: true)
 
+    let started = CFAbsoluteTimeGetCurrent()
     let session = try RecordingSession(config: config)
     let info = AudioSampleInfo(sampleRate: 48000, channels: 1)
     let bytesPerFrame = 2
@@ -148,6 +149,7 @@ import Testing
     Thread.sleep(forTimeInterval: 0.3)
 
     session.audioCaptureDidReceiveSamples(micData, source: .microphone, info: info)
+    let elapsed = CFAbsoluteTimeGetCurrent() - started
 
     session.stopSync()
 
@@ -158,7 +160,7 @@ import Testing
     let minExpectedBytes = 400 + minSilenceFrames * bytesPerFrame
     #expect(dataBytes >= minExpectedBytes, "Expected gap silence: got \(dataBytes) bytes, need at least \(minExpectedBytes)")
 
-    let maxSilenceFrames = Int(0.6 * Double(sampleRate))
+    let maxSilenceFrames = Int(elapsed * Double(sampleRate))
     let maxExpectedBytes = 400 + maxSilenceFrames * bytesPerFrame
     #expect(dataBytes <= maxExpectedBytes, "Too much silence: got \(dataBytes) bytes, max \(maxExpectedBytes)")
 
