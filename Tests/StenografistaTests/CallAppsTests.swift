@@ -82,6 +82,21 @@ private func waitFor(_ app: App, _ expected: App.State) async throws {
     #expect(factory.lastSession?.stopCallCount == 0)
 }
 
+@Test(.timeLimit(.minutes(1))) func bug_deviceSwitchKeepsRecordingUntilTheCallEnds() async throws {
+    let micUsers = LockedApps([slackHelper])
+    let (app, monitor, factory) = try await startSlackCall { micUsers.value }
+
+    monitor.simulateDeactivation()
+    try await waitFor(app, .stopping)
+    try await waitFor(app, .recording)
+    #expect(factory.lastSession?.stopCallCount == 0)
+
+    micUsers.value = [dictation]
+    monitor.simulateDeactivation()
+    try await waitFor(app, .idle)
+    #expect(factory.lastSession?.stopCallCount == 1)
+}
+
 private final class LockedApps: @unchecked Sendable {
     private let lock = NSLock()
     private var apps: [TriggeringApp]

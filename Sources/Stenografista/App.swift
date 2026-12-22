@@ -328,6 +328,11 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             guard let self else { return }
             self.queue.async {
                 guard self._state == .stopping else { return }
+                if !CallApps.holding(self.externalAppsUsingMic(), families: self.callFamilies).isEmpty {
+                    self.noteDecision(AutoRecordDecision.graceCancelled)
+                    self.handle(.micActivated)
+                    return
+                }
                 self.log("Grace period expired, stopping recording")
                 self.handle(.gracePeriodExpired)
             }

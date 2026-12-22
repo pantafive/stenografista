@@ -45,3 +45,15 @@ private func waitFor(_ app: App, _ expected: App.State) async throws {
 
     try await waitFor(app, .idle)
 }
+
+@Test(.timeLimit(.minutes(1))) func bug_pollTellsTheMonitorThatTheCallUsesTheMicrophone() async throws {
+    let monitor = MicMonitor(config: Config(debounceSeconds: 60), pollInterval: 0.05) { [zoom] }
+    try monitor.startMonitoring()
+    defer { monitor.stopMonitoring() }
+
+    monitor.startDeactivationPolling(callFamilies: [zoom.bundleID]) { nil }
+
+    let deadline = Date().addingTimeInterval(2)
+    while !monitor.isActive, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+    #expect(monitor.isActive)
+}
