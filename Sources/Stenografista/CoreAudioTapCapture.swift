@@ -8,33 +8,25 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
     public weak var delegate: AudioCaptureDelegate?
 
     private let config: Config
+    private let hardware: TapHardware
+    private let controlQueue = DispatchQueue(label: "com.pantafive.stenografista.core-audio-control")
     private let outputQueue = DispatchQueue(label: "com.pantafive.stenografista.core-audio-tap")
 
-    private var tapID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
-    private var aggregateID: AudioDeviceID = AudioObjectID(kAudioObjectUnknown)
-    private var ioProcID: AudioDeviceIOProcID?
-    private var detectedSampleRate: Double = 48000.0
-    private var detectedChannels: Int = 2
+    private var checkTimer: DispatchSourceTimer?
 
-    private var ioProcRetainActive = false
+    private struct ScopedTap {
+        let tap: AudioTap
+        let scope: TapScope
+    }
+    private var main: AudioTap?
+    private var spare: ScopedTap?
+    private var watch = CaptureWatch(startedAt: 0)
+    private var lastNonZeroTime: Date?
 
-    private var deviceAliveListenerBlock: AudioObjectPropertyListenerBlock?
-
-    private var loggedFormat = false
     private var peakSampleValue: Float32 = 0.0
     private var bufferCount: Int = 0
     private var silentBufferCount: Int = 0
     private let peakLogInterval: Int = 100
-
-    // MARK: - Dead Zero Watchdog
-
-    private var consecutiveDeadZeroBuffers: Int = 0
-    private let deadZeroThreshold: Int = 470
-    private static let minRecoveryCooldown: TimeInterval = 30
-    private var lastRecoveryTime: Date?
-    private var recoveryCooldown: TimeInterval = minRecoveryCooldown
-    private var lastNonZeroTime: Date?
-    private var tapStartTime: Date?
 
     public var excludedBundleIDs: Set<String> = []
 
@@ -53,8 +45,13 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
         set { scopeLock.withLock { scopeState.families = newValue } }
     }
 
-    public init(config: Config) {
+    public convenience init(config: Config) {
+        self.init(config: config, hardware: .system)
+    }
+
+    init(config: Config, hardware: TapHardware) {
         self.config = config
+        self.hardware = hardware
     }
 
     public static func requestPermission() {
@@ -69,376 +66,204 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
         }
     }
 
-    deinit {
-        if ioProcRetainActive {
-            Unmanaged.passUnretained(self).release()
-            ioProcRetainActive = false
-        }
-    }
-
     // swiftlint:disable:next async_without_await - required by AudioCapture protocol
     public func start() async throws {
-        let excludedObjectIDs = audioObjectIDsForBundleIDs(excludedBundleIDs)
-
-        if !excludedBundleIDs.isEmpty {
-            log("Excluding \(excludedBundleIDs.count) bundle ID(s) from tap (resolved \(excludedObjectIDs.count) process object(s))")
+        try controlQueue.sync {
+            try openMain()
+            let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInitiated))
+            timer.schedule(deadline: .now() + hardware.checkInterval, repeating: hardware.checkInterval)
+            timer.setEventHandler { [weak self] in self?.check() }
+            timer.resume()
+            checkTimer = timer
         }
-
-        let (families, fellBack) = scopeLock.withLock { (scopeState.families, scopeState.fellBack) }
-        let scope: TapScope = families.isEmpty || fellBack
-            ? .global
-            : TapScope.initial(families: families, processes: AudioProcessQuery.audioProcesses())
-        let tapDescription = Self.describe(scope, excluding: excludedObjectIDs)
-        logScope(scope, families: families, fellBack: fellBack)
-
-        var newTapID: AudioObjectID = AudioObjectID(kAudioObjectUnknown)
-        let tapStatus = AudioHardwareCreateProcessTap(tapDescription, &newTapID)
-        guard tapStatus == noErr else {
-            throw CoreAudioTapError.createTapFailed(tapStatus)
-        }
-        tapID = newTapID
-        scopeLock.withLock {
-            scopeState.current = scope
-            scopeState.appliedAt = Date()
-        }
-        log("Process tap created (ID: \(tapID))")
-
-        let tapUID = tapDescription.uuid.uuidString
-        let aggregateDesc: [String: Any] = [
-            kAudioAggregateDeviceNameKey as String: "Stenografista Tap",
-            kAudioAggregateDeviceUIDKey as String: UUID().uuidString,
-            kAudioAggregateDeviceIsPrivateKey as String: true,
-            kAudioAggregateDeviceTapAutoStartKey as String: true,
-            kAudioAggregateDeviceTapListKey as String: [
-                [
-                    kAudioSubTapUIDKey as String: tapUID,
-                    kAudioSubTapDriftCompensationKey as String: true
-                ]
-            ]
-        ]
-
-        var newAggregateID: AudioDeviceID = AudioObjectID(kAudioObjectUnknown)
-        let aggStatus = AudioHardwareCreateAggregateDevice(aggregateDesc as CFDictionary, &newAggregateID)
-        guard aggStatus == noErr else {
-            AudioHardwareDestroyProcessTap(tapID)
-            tapID = AudioObjectID(kAudioObjectUnknown)
-            throw CoreAudioTapError.createAggregateDeviceFailed(aggStatus)
-        }
-        aggregateID = newAggregateID
-        log("Aggregate device created (ID: \(aggregateID))")
-
-        var formatAddress = AudioObjectPropertyAddress(
-            mSelector: kAudioStreamPropertyVirtualFormat,
-            mScope: kAudioObjectPropertyScopeInput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var asbd = AudioStreamBasicDescription()
-        var asbdSize = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        let fmtStatus = AudioObjectGetPropertyData(aggregateID, &formatAddress, 0, nil, &asbdSize, &asbd)
-        if fmtStatus == noErr {
-            detectedSampleRate = asbd.mSampleRate > 0 ? asbd.mSampleRate : 48000.0
-            detectedChannels = Int(asbd.mChannelsPerFrame) > 0 ? Int(asbd.mChannelsPerFrame) : 2
-            let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
-            let isInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) == 0
-            log("Tap format: \(detectedSampleRate)Hz, \(detectedChannels)ch, " +
-                "\(asbd.mBitsPerChannel)bit, \(isFloat ? "float" : "int"), " +
-                "\(isInterleaved ? "interleaved" : "non-interleaved")")
-        } else {
-            log("Could not read stream format (\(fmtStatus)), using defaults: \(detectedSampleRate)Hz \(detectedChannels)ch")
-        }
-
-        let selfPtr = Unmanaged.passRetained(self).toOpaque()
-        ioProcRetainActive = true
-        var newIOProcID: AudioDeviceIOProcID?
-        let procStatus = AudioDeviceCreateIOProcID(aggregateID, ioProcCallback, selfPtr, &newIOProcID)
-        guard procStatus == noErr else {
-            Unmanaged.passUnretained(self).release()
-            ioProcRetainActive = false
-            AudioHardwareDestroyAggregateDevice(aggregateID)
-            aggregateID = AudioObjectID(kAudioObjectUnknown)
-            AudioHardwareDestroyProcessTap(tapID)
-            tapID = AudioObjectID(kAudioObjectUnknown)
-            throw CoreAudioTapError.createIOProcFailed(procStatus)
-        }
-        ioProcID = newIOProcID
-
-        let startStatus = AudioDeviceStart(aggregateID, ioProcID)
-        guard startStatus == noErr else {
-            if let procID = ioProcID {
-                AudioDeviceDestroyIOProcID(aggregateID, procID)
-            }
-            Unmanaged.passUnretained(self).release()
-            ioProcRetainActive = false
-            ioProcID = nil
-            AudioHardwareDestroyAggregateDevice(aggregateID)
-            aggregateID = AudioObjectID(kAudioObjectUnknown)
-            AudioHardwareDestroyProcessTap(tapID)
-            tapID = AudioObjectID(kAudioObjectUnknown)
-            throw CoreAudioTapError.startFailed(startStatus)
-        }
-
-        installDeviceAliveListener(aggregateID)
-
-        tapStartTime = Date()
-        consecutiveDeadZeroBuffers = 0
-        log("Core Audio Tap capture started")
     }
 
     // swiftlint:disable:next async_without_await unneeded_throws_rethrows - required by AudioCapture protocol
     public func stop() async throws {
-        tearDown()
-    }
-
-    private func tearDown() {
-        let agg = aggregateID
-        let tap = tapID
-        let procID = ioProcID
-
-        if agg != AudioObjectID(kAudioObjectUnknown) {
-            removeDeviceAliveListener(agg)
-        }
-
-        if agg != AudioObjectID(kAudioObjectUnknown), let pID = procID {
-            AudioDeviceStop(agg, pID)
-            AudioDeviceDestroyIOProcID(agg, pID)
-            if ioProcRetainActive {
-                Unmanaged.passUnretained(self).release()
-                ioProcRetainActive = false
+        controlQueue.sync {
+            checkTimer?.cancel()
+            checkTimer = nil
+            closeSpare()
+            let tap = outputQueue.sync {
+                defer { main = nil }
+                return main
             }
+            tap?.close()
+            log("Core Audio Tap capture stopped")
         }
-
-        aggregateID = AudioObjectID(kAudioObjectUnknown)
-        tapID = AudioObjectID(kAudioObjectUnknown)
-        ioProcID = nil
-
-        if agg != AudioObjectID(kAudioObjectUnknown) {
-            AudioHardwareDestroyAggregateDevice(agg)
-        }
-        if tap != AudioObjectID(kAudioObjectUnknown) {
-            AudioHardwareDestroyProcessTap(tap)
-        }
-        log("Core Audio Tap capture torn down")
     }
 
-    // MARK: - Device Alive Listener (error recovery)
+    // MARK: - Taps (on controlQueue)
 
-    private func installDeviceAliveListener(_ deviceID: AudioDeviceID) {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsAlive,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+    private func openMain() throws {
+        let scope = freshScope()
+        logScope(scope)
+        let tap = try open(scope)
+        let previous = outputQueue.sync {
+            defer {
+                main = tap
+                watch = CaptureWatch(startedAt: hardware.now())
+                applied(scope)
+            }
+            return main
+        }
+        previous?.close()
+        log("Core Audio Tap capture started")
+    }
+
+    private func open(_ scope: TapScope) throws -> AudioTap {
+        let tap = hardware.makeTap()
+        try tap.open(
+            scope, excluding: audioObjectIDsForBundleIDs(excludedBundleIDs),
+            deliver: { [weak self, weak tap] buffer in
+                guard let self else { return }
+                let now = self.hardware.now()
+                self.outputQueue.async {
+                    guard let tap else { return }
+                    self.process(buffer, from: tap, at: now)
+                }
+            },
+            died: { [weak self, weak tap] in
+                guard let self else { return }
+                self.outputQueue.async {
+                    guard let tap, tap === self.main else { return }
+                    self.delegate?.audioCaptureDidFail(error: CoreAudioTapError.deviceDied)
+                }
+            }
         )
-        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-            guard let self else { return }
-            var addr = AudioObjectPropertyAddress(
-                mSelector: kAudioDevicePropertyDeviceIsAlive,
-                mScope: kAudioObjectPropertyScopeGlobal,
-                mElement: kAudioObjectPropertyElementMain
-            )
-            var isAlive: UInt32 = 1
-            var size = UInt32(MemoryLayout<UInt32>.size)
-            AudioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, &isAlive)
-            if isAlive == 0 {
-                self.log("Aggregate device died (output device change or permission revoked), reporting failure")
-                self.delegate?.audioCaptureDidFail(error: CoreAudioTapError.deviceDied)
-            }
-        }
-        deviceAliveListenerBlock = block
-        AudioObjectAddPropertyListenerBlock(deviceID, &address, outputQueue, block)
+        return tap
     }
 
-    private func removeDeviceAliveListener(_ deviceID: AudioDeviceID) {
-        guard let block = deviceAliveListenerBlock else { return }
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsAlive,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        AudioObjectRemovePropertyListenerBlock(deviceID, &address, outputQueue, block)
-        deviceAliveListenerBlock = nil
+    func check() {
+        controlQueue.sync { compareWithSpareIfQuiet() }
     }
 
-    // MARK: - IOProc Handler
-
-    fileprivate func handleIOProc(inInputData: UnsafePointer<AudioBufferList>) {
-        let numBuffers = Int(inInputData.pointee.mNumberBuffers)
-        guard numBuffers > 0 else { return }
-
-        let mutablePtr = UnsafeMutablePointer(mutating: inInputData)
-        let buffers = UnsafeMutableAudioBufferListPointer(mutablePtr)
-
-        var totalBytes = 0
-        for buf in buffers {
-            totalBytes += Int(buf.mDataByteSize)
+    private func compareWithSpareIfQuiet() {
+        let (isDue, hadSpare) = outputQueue.sync {
+            (main != nil && watch.needsSpare(at: hardware.now(), hasSpare: spare != nil), spare != nil)
         }
-        guard totalBytes > 0 else { return }
+        guard isDue else { return }
+        guard expectsAudio else {
+            closeSpare()
+            outputQueue.sync { watch.expectedNoAudio(at: hardware.now()) }
+            return
+        }
+        if !hadSpare { log("Call audio is silent while the call app plays, comparing with a second tap") }
+        openSpare()
+    }
 
-        var rawData = Data(count: totalBytes)
-        var offset = 0
-        rawData.withUnsafeMutableBytes { dest in
-            for buf in buffers {
-                guard let src = buf.mData, buf.mDataByteSize > 0 else { continue }
-                let byteCount = Int(buf.mDataByteSize)
-                // baseAddress non-nil: rawData is non-empty (totalBytes > 0)
-                // swiftlint:disable:next force_unwrapping
-                dest.baseAddress!.advanced(by: offset).copyMemory(from: src, byteCount: byteCount)
-                offset += byteCount
+    private func openSpare() {
+        outputQueue.sync { watch.triedSpare(at: hardware.now()) }
+        let scope = freshScope()
+        do {
+            let tap = try open(scope)
+            let previous = outputQueue.sync {
+                defer { spare = ScopedTap(tap: tap, scope: scope) }
+                return spare
             }
+            previous?.tap.close()
+        } catch {
+            log("Second tap failed: \(error.localizedDescription)")
         }
+    }
 
-        let channels = detectedChannels
-        let sampleRate = detectedSampleRate
-        let dstChannels = config.channels
-
-        outputQueue.async { [weak self] in
-            self?.processBuffer(rawData, channels: channels, sampleRate: sampleRate, dstChannels: dstChannels)
+    private func closeSpare() {
+        let closed = outputQueue.sync {
+            defer { spare = nil }
+            return spare
         }
+        closed?.tap.close()
     }
 
     // MARK: - Buffer Processing (on outputQueue)
 
-    private func processBuffer(_ rawData: Data, channels: Int, sampleRate: Double, dstChannels: Int) {
-        let sampleCount = rawData.count / MemoryLayout<Float32>.size
-        guard sampleCount > 0, channels > 0 else { return }
-
-        let copyBytes = sampleCount * MemoryLayout<Float32>.size
-        var allFrames = [Float32](repeating: 0, count: sampleCount)
-        rawData.withUnsafeBytes { src in
-            guard let ptr = src.baseAddress else { return }
-            memcpy(&allFrames, ptr, copyBytes)
+    private func process(_ buffer: TapBuffer, from tap: AudioTap, at now: TimeInterval) {
+        let sound = buffer.hasSound
+        if tap === main {
+            let isOutheard = spare != nil && watch.spareHearsMore
+            watch.mainDelivered(sound: sound, at: now)
+            if sound, let unneeded = spare {
+                spare = nil
+                controlQueue.async { unneeded.tap.close() }
+            }
+            if sound || !isOutheard { deliver(buffer, sound: sound) }
+        } else if let spare, tap === spare.tap {
+            switch watch.spareDelivered(sound: sound, at: now) {
+            case .undecided:
+                break
+            case .spareHearsMore:
+                deliver(buffer, sound: sound)
+            case .mainIsDead:
+                replaceMain(with: spare)
+                deliver(buffer, sound: sound)
+            }
         }
+    }
 
-        let totalFrames = allFrames.count / max(1, channels)
-        guard totalFrames > 0 else { return }
+    private func replaceMain(with proven: ScopedTap) {
+        let dead = main
+        main = proven.tap
+        spare = nil
+        applied(proven.scope)
+        log("The tap had stopped delivering audio, replaced by the second tap")
+        controlQueue.async { dead?.close() }
+    }
 
-        checkForDeadZeros(in: allFrames)
-
+    private func deliver(_ buffer: TapBuffer, sound: Bool) {
+        if sound { lastNonZeroTime = Date() }
         let pcmData = convertFloat32ToInt16(
-            samples: allFrames,
-            frameCount: totalFrames,
-            srcChannels: channels,
-            dstChannels: dstChannels
+            samples: buffer.samples,
+            frameCount: buffer.samples.count / max(1, buffer.channels),
+            srcChannels: buffer.channels,
+            dstChannels: config.channels
         )
         guard !pcmData.isEmpty else { return }
 
-        let info = AudioSampleInfo(sampleRate: Int(sampleRate), channels: dstChannels)
+        let info = AudioSampleInfo(sampleRate: Int(buffer.sampleRate), channels: config.channels)
         trackPeakLevel(pcmData: pcmData)
         delegate?.audioCaptureDidReceiveSamples(pcmData, source: .system, info: info)
     }
 
-    // MARK: - Dead Zero Detection (on outputQueue)
-
-    private func checkForDeadZeros(in samples: [Float32]) {
-        var maxAbs: Float32 = 0.0
-        for s in samples {
-            let abs = s < 0 ? -s : s
-            if abs > maxAbs { maxAbs = abs }
-        }
-
-        if maxAbs >= 1e-7 {
-            let wasInRecovery = consecutiveDeadZeroBuffers > 0 || recoveryCooldown > Self.minRecoveryCooldown
-            consecutiveDeadZeroBuffers = 0
-            lastNonZeroTime = Date()
-            if wasInRecovery {
-                recoveryCooldown = Self.minRecoveryCooldown
-            }
-            return
-        }
-
-        if let startTime = tapStartTime, Date().timeIntervalSince(startTime) < 2.0 {
-            return
-        }
-
-        consecutiveDeadZeroBuffers += 1
-
-        if consecutiveDeadZeroBuffers >= deadZeroThreshold {
-            consecutiveDeadZeroBuffers = 0
-
-            let now = Date()
-            if let last = lastRecoveryTime, now.timeIntervalSince(last) < recoveryCooldown {
-                log("Dead zero watchdog: threshold hit but still in cooldown (\(String(format: "%.0f", recoveryCooldown))s), skipping")
-                return
-            }
-
-            lastRecoveryTime = now
-            log("Dead zero watchdog: \(deadZeroThreshold) zero buffers — recovery attempt")
-            recoveryCooldown = min(60, recoveryCooldown * 2)
-            attemptTapRecovery()
-            DiagnosticReporter.shared.writeTapWatchdogEvent(
-                event: "dead_zero_detected",
-                consecutiveZeroBuffers: deadZeroThreshold,
-                cooldown: recoveryCooldown,
-                processesPlaying: expectsAudio
-            )
-        }
-    }
+    // MARK: - Scope
 
     public var expectsAudio: Bool {
         let (families, current) = scopeLock.withLock { (scopeState.families, scopeState.current) }
         guard case .apps = current else {
-            return AudioProcessQuery.anyProcessPlayingAudio(except: audioObjectIDsForBundleIDs(excludedBundleIDs))
+            return hardware.isAnythingPlaying(audioObjectIDsForBundleIDs(excludedBundleIDs))
         }
-        return TapScope.expectsAudio(families: families, scoped: true, processes: AudioProcessQuery.audioProcesses())
+        return TapScope.expectsAudio(families: families, scoped: true, processes: hardware.processes())
     }
 
-    private func attemptTapRecovery() {
-        let processesPlaying = expectsAudio
-        guard processesPlaying else {
-            log("Dead zero watchdog: no processes playing audio — legitimate silence, skipping recovery")
-            return
-        }
-
-        log("Dead zero watchdog: processes are playing but tap is dead — tearing down and recreating")
-        tearDown()
-
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.start()
-                self.log("Dead zero watchdog: tap recovery successful")
-                DiagnosticReporter.shared.writeTapWatchdogEvent(
-                    event: "recovery_success",
-                    consecutiveZeroBuffers: 0,
-                    cooldown: self.recoveryCooldown,
-                    processesPlaying: true,
-                    recoveryResult: "tap recreated successfully"
-                )
-            } catch {
-                self.log("Dead zero watchdog: tap recovery failed: \(error.localizedDescription)")
-                DiagnosticReporter.shared.writeTapWatchdogEvent(
-                    event: "recovery_failed",
-                    consecutiveZeroBuffers: 0,
-                    cooldown: self.recoveryCooldown,
-                    processesPlaying: true,
-                    recoveryResult: error.localizedDescription
-                )
-                self.delegate?.audioCaptureDidFail(error: error)
-            }
-        }
+    private func freshScope() -> TapScope {
+        let (families, fellBack) = scopeLock.withLock { (scopeState.families, scopeState.fellBack) }
+        return families.isEmpty || fellBack ? .global : TapScope.initial(families: families, processes: hardware.processes())
     }
 
-    // MARK: - Scope
+    private func applied(_ scope: TapScope) {
+        scopeLock.withLock {
+            scopeState.current = scope
+            scopeState.appliedAt = Date()
+        }
+    }
 
     public func followCallApps(_ bundleIDs: Set<String>) {
-        outputQueue.async { [weak self] in self?.follow(bundleIDs) }
+        controlQueue.async { [weak self] in self?.follow(bundleIDs) }
     }
 
     private func follow(_ bundleIDs: Set<String>) {
-        guard tapID != AudioObjectID(kAudioObjectUnknown) else { return }
+        let (isRunning, lastSound) = outputQueue.sync { (main != nil, lastNonZeroTime) }
+        guard isRunning else { return }
         let state = scopeLock.withLock { scopeState }
         guard !state.families.isEmpty else { return }
 
-        if TapScope.shouldFallBack(current: state.current, appliedAt: state.appliedAt, lastSound: lastNonZeroTime, now: Date()) {
+        if TapScope.shouldFallBack(current: state.current, appliedAt: state.appliedAt, lastSound: lastSound, now: Date()) {
             scopeLock.withLock { scopeState.fellBack = true }
             log("Scoped tap delivered no sound within \(Int(TapScope.proofWindow))s — global tap for the rest of this recording")
             if !rewrite(to: .global) {
                 log("In-place switch to global refused — recreating the tap")
-                tearDown()
-                Task { [weak self] in
-                    do { try await self?.start() } catch {
-                        self?.log("Global tap after fallback failed: \(error.localizedDescription)")
-                        self?.delegate?.audioCaptureDidFail(error: error)
-                    }
+                do { try openMain() } catch {
+                    log("Global tap after fallback failed: \(error.localizedDescription)")
+                    delegate?.audioCaptureDidFail(error: error)
                 }
             }
             return
@@ -451,7 +276,7 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
         }
         guard let next = TapScope.next(
             current: state.current, families: families,
-            processes: AudioProcessQuery.audioProcesses(), fellBack: state.fellBack
+            processes: hardware.processes(), fellBack: state.fellBack
         ) else { return }
         if rewrite(to: next), case .apps(let objects) = next {
             log("Tap rewritten in place: \(objects.count) process(es) of \(families.joined(separator: ", "))")
@@ -459,16 +284,10 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
     }
 
     private func rewrite(to scope: TapScope) -> Bool {
+        closeSpare()
+        guard let tap = outputQueue.sync(execute: { main }) else { return false }
         let excluded = scope == .global ? audioObjectIDsForBundleIDs(excludedBundleIDs) : []
-        var description = Self.describe(scope, excluding: excluded)
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioTapPropertyDescription,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        let status = withUnsafeMutablePointer(to: &description) { pointer in
-            AudioObjectSetPropertyData(tapID, &address, 0, nil, UInt32(MemoryLayout<CATapDescription>.size), pointer)
-        }
+        let status = tap.rewrite(to: scope, excluding: excluded)
         guard status == noErr else {
             let first = scopeLock.withLock { () -> Bool in
                 defer { scopeState.rewriteRefusedLogged = true }
@@ -477,26 +296,12 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
             if first { log("Tap description rewrite refused (\(status)) — keeping the current scope") }
             return false
         }
-        scopeLock.withLock {
-            scopeState.current = scope
-            scopeState.appliedAt = Date()
-        }
+        applied(scope)
         return true
     }
 
-    private static func describe(_ scope: TapScope, excluding excluded: [AudioObjectID]) -> CATapDescription {
-        let description: CATapDescription
-        switch scope {
-        case .global:
-            description = CATapDescription(stereoGlobalTapButExcludeProcesses: excluded)
-        case .apps(let objects):
-            description = CATapDescription(stereoMixdownOfProcesses: objects)
-        }
-        description.name = "Stenografista"
-        return description
-    }
-
-    private func logScope(_ scope: TapScope, families: [String], fellBack: Bool) {
+    private func logScope(_ scope: TapScope) {
+        let (families, fellBack) = scopeLock.withLock { (scopeState.families, scopeState.fellBack) }
         switch scope {
         case .apps(let objects):
             log("Tap scope: \(objects.count) process(es) of \(families.joined(separator: ", "))")
@@ -624,16 +429,6 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
     }
 
     private func log(_ message: String) { Log.info(message, tag: "CoreAudioTap") }
-}
-
-// MARK: - IOProc C Callback
-
-@available(macOS 14.2, *)
-private let ioProcCallback: AudioDeviceIOProc = { _, _, inInputData, _, _, _, inClientData -> OSStatus in
-    guard let clientData = inClientData else { return noErr }
-    let capture = Unmanaged<CoreAudioTapCapture>.fromOpaque(clientData).takeUnretainedValue()
-    capture.handleIOProc(inInputData: inInputData)
-    return noErr
 }
 
 // MARK: - Errors
