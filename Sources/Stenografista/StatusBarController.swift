@@ -104,7 +104,7 @@ public final class StatusBarController: NSObject {
 
         menu.addItem(.separator())
 
-        errorHeaderItem = NSMenuItem(title: "⚠ Errors", action: nil, keyEquivalent: "")
+        errorHeaderItem = NSMenuItem(title: "Errors", action: nil, keyEquivalent: "")
         errorHeaderItem.isEnabled = false
         errorHeaderItem.isHidden = true
         menu.addItem(errorHeaderItem)
@@ -390,13 +390,8 @@ public final class StatusBarController: NSObject {
         }
         errorMenuItems.removeAll()
 
-        let errors = appState?.errors ?? []
-        let hasErrors = !errors.isEmpty
-
-        errorHeaderItem.isHidden = !hasErrors
-        errorTrailingSeparator.isHidden = !hasErrors
-
-        guard hasErrors else { return }
+        let errors = appState.map(AppControlPresentation.listedErrors) ?? []
+        errorHeaderItem.isHidden = errors.isEmpty
 
         let headerIndex = menu.index(of: errorHeaderItem)
         var insertOffset = 1
@@ -409,16 +404,15 @@ public final class StatusBarController: NSObject {
             menu.insertItem(item, at: headerIndex + insertOffset)
             errorMenuItems.append(item)
             insertOffset += 1
-
-            if error.kind == .missingPermissions {
-                let hintItem = NSMenuItem(title: "Open System Settings", action: #selector(openPrivacySettings), keyEquivalent: "")
-                hintItem.target = self
-                AccentMenuItemView.install(on: hintItem, symbol: "lock.shield")
-                menu.insertItem(hintItem, at: headerIndex + insertOffset)
-                errorMenuItems.append(hintItem)
-                insertOffset += 1
-            }
         }
+        if appState?.errors.contains(where: { $0.kind == .missingPermissions }) == true {
+            let hintItem = NSMenuItem(title: "Open System Settings", action: #selector(openPrivacySettings), keyEquivalent: "")
+            hintItem.target = self
+            AccentMenuItemView.install(on: hintItem, symbol: "lock.shield")
+            menu.insertItem(hintItem, at: headerIndex + insertOffset)
+            errorMenuItems.append(hintItem)
+        }
+        errorTrailingSeparator.isHidden = errorMenuItems.isEmpty
     }
 
     @objc private func showErrorDetail(_ sender: NSMenuItem) {
@@ -838,7 +832,7 @@ extension StatusBarController: NSMenuDelegate {
         let busy = s.isMerging || s.isTranscribing || s.isSummarizing || s.progressStatus != nil
         let subtitle: String?
         switch s.state {
-        case .recording, .stopping, .pendingConsent: subtitle = status.detail
+        case .recording, .stopping, .pendingConsent: subtitle = status.detail.map { StatusMenuHeader.wrapped($0, width: 105) }
         case .idle: subtitle = busy || s.memoryDeferredCount > 0 ? status.detail ?? presentation.statusTitle : nil
         }
         statusMenuItem.attributedTitle = StatusMenuHeader.title(status.title, subtitle: subtitle)

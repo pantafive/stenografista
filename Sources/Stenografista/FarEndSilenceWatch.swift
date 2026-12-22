@@ -5,8 +5,8 @@ struct FarEndSilenceWatch {
     static let micRecency: TimeInterval = 120
     static let systemSilence: TimeInterval = 300
 
-    static let message = "No audio is being captured from the other side — 5 minutes of silence "
-        + "while you are talking. Check the call app's output device."
+    static let message = "You are speaking, but the call has been silent for 5 minutes. "
+        + "Check the call app\u{2019}s output device."
 
     enum Transition: Equatable {
         case warn
@@ -18,7 +18,10 @@ struct FarEndSilenceWatch {
     private var warned = false
     private var active = false
 
-    mutating func observe(_ source: AudioSourceType, peak: Int16, elapsed: TimeInterval) -> Transition? {
+    mutating func observe(
+        _ source: AudioSourceType, peak: Int16, elapsed: TimeInterval, callAudioMissing: Bool = false
+    ) -> Transition? {
+        if callAudioMissing { lastSystemSound = elapsed }
         switch source {
         case .microphone:
             if peak >= Self.speechPeak { lastMicSpeech = elapsed }

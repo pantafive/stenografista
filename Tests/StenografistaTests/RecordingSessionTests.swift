@@ -275,3 +275,39 @@ import Testing
 
     try? FileManager.default.removeItem(atPath: testDir)
 }
+
+private final class LatestProblems: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: Set<AppErrorKind>?
+    var value: Set<AppErrorKind>? {
+        get { lock.withLock { _value } }
+        set { lock.withLock { _value = newValue } }
+    }
+}
+
+@Test(.timeLimit(.minutes(1))) func bug_sessionTellsWhileTheRecordingCannotBeSaved() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let session = try RecordingSession(config: Config(outputDirectory: folder.path), problemPatience: 0.5)
+    defer {
+        session.stopSync()
+        try? FileManager.default.removeItem(at: folder)
+    }
+    let problems = LatestProblems()
+    session.onProblemsChange = { problems.value = $0 }
+    func record(until expected: Set<AppErrorKind>) async throws {
+        let deadline = Date().addingTimeInterval(10)
+        while problems.value != expected, Date() < deadline {
+            for source in [AudioSourceType.microphone, .system] {
+                let info = AudioSampleInfo(sampleRate: 48000, channels: 1)
+                session.audioCaptureDidReceiveSamples(Data(count: 1920), source: source, info: info)
+            }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(problems.value == expected)
+    }
+
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    try await record(until: [.recordingNotSaved])
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    try await record(until: [])
+}

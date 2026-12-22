@@ -368,19 +368,21 @@ public final class CoreAudioTapCapture: AudioCapture, @unchecked Sendable {
                 event: "dead_zero_detected",
                 consecutiveZeroBuffers: deadZeroThreshold,
                 cooldown: recoveryCooldown,
-                processesPlaying: tappedAudioExpected()
+                processesPlaying: expectsAudio
             )
         }
     }
 
-    private func tappedAudioExpected() -> Bool {
+    public var expectsAudio: Bool {
         let (families, current) = scopeLock.withLock { (scopeState.families, scopeState.current) }
-        guard case .apps = current else { return AudioProcessQuery.anyProcessPlayingAudio() }
+        guard case .apps = current else {
+            return AudioProcessQuery.anyProcessPlayingAudio(except: audioObjectIDsForBundleIDs(excludedBundleIDs))
+        }
         return TapScope.expectsAudio(families: families, scoped: true, processes: AudioProcessQuery.audioProcesses())
     }
 
     private func attemptTapRecovery() {
-        let processesPlaying = tappedAudioExpected()
+        let processesPlaying = expectsAudio
         guard processesPlaying else {
             log("Dead zero watchdog: no processes playing audio — legitimate silence, skipping recovery")
             return

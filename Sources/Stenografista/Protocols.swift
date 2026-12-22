@@ -48,6 +48,10 @@ public protocol SessionLifecycle {
 
     var onFarEndSilence: ((Bool) -> Void)? { get set }
 
+    var onProblemsChange: ((Set<AppErrorKind>) -> Void)? { get set }
+
+    var expectsCallAudio: () -> Bool { get set }
+
     var systemSoundHeardAt: Date? { get }
 }
 
@@ -195,6 +199,7 @@ public protocol AudioCapture {
     var delegate: AudioCaptureDelegate? { get set }
     var excludedBundleIDs: Set<String> { get set }
     var callAppFamilies: [String] { get set }
+    var expectsAudio: Bool { get }
     func start() async throws
     func stop() async throws
     func followCallApps(_ bundleIDs: Set<String>)

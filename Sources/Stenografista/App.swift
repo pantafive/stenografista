@@ -32,7 +32,6 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var pendingTriggeringApp: TriggeringApp?
     var callFamilies: [String] = []
     var pipeline: PostRecordingPipelining?
-    var audioCaptureDisabled = false
     var suppressRecording = false
     public var autoUpdater: AutoUpdater?
     var mcpServer: MCPServer?
@@ -292,14 +291,6 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             pendingTriggeringApp = app
         case .clearTriggeringApp:
             pendingTriggeringApp = nil
-        case .disableCapture:
-            audioCaptureDisabled = true
-            micRecorder?.stop()
-            micRecorder = nil
-            session?.stop(completion: nil)
-            session = nil
-            audioCapture = nil
-            micMonitor.stopDeactivationPolling()
         }
     }
     // swiftlint:enable cyclomatic_complexity

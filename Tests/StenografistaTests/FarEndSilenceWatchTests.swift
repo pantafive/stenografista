@@ -25,6 +25,14 @@ private func run(
     #expect(events.last?.0 == 400)
 }
 
+@Test func callAudioKnownToBeMissingIsNotAnnouncedAgain() {
+    var watch = FarEndSilenceWatch()
+    for second in 0..<900 {
+        #expect(watch.observe(.microphone, peak: speech, elapsed: Double(second), callAudioMissing: true) == nil)
+    }
+    #expect(watch.observe(.microphone, peak: speech, elapsed: 900) == nil)
+}
+
 @Test func monologueToASilentAudienceNeverWarns() {
     #expect(run(1800, mic: { _ in speech }, system: { Int16(1 + $0 % 5) }).isEmpty)
 }

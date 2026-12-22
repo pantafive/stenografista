@@ -14,7 +14,6 @@ public enum StateMachine {
         case confirmRecording
         case discardRecording
         case gracePeriodExpired
-        case captureStartFailed
         case recordingStartFailed
         case blacklistAndDiscard
         case shutdown
@@ -39,7 +38,6 @@ public enum StateMachine {
         case clearSuppression
         case setTriggeringApp(TriggeringApp?)
         case clearTriggeringApp
-        case disableCapture
     }
 
     // MARK: - Context
@@ -188,12 +186,6 @@ public enum StateMachine {
             return (.idle, [
                 .discardRecording,
                 .suppress,
-                .notifyStateChange
-            ])
-
-        case (.recording, .captureStartFailed):
-            return (.idle, [
-                .disableCapture,
                 .notifyStateChange
             ])
 

@@ -10,6 +10,9 @@ public enum AppErrorKind: String, CaseIterable, Sendable {
     case missingPermissions = "missing_permissions"
     case outputDirectoryInaccessible = "output_directory_inaccessible"
     case farEndSilent = "far_end_silent"
+    case callAudioMissing = "call_audio_missing"
+    case microphoneMissing = "microphone_missing"
+    case recordingNotSaved = "recording_not_saved"
     case importFailed = "import_failed"
 
     public var displayName: String {
@@ -20,8 +23,11 @@ public enum AppErrorKind: String, CaseIterable, Sendable {
         case .mergeFailed: return "Merge Failed"
         case .insufficientMemory: return "Insufficient Memory"
         case .missingPermissions: return "Missing Permissions"
-        case .outputDirectoryInaccessible: return "Output Folder Inaccessible"
+        case .outputDirectoryInaccessible: return "Recording Didn\u{2019}t Start"
         case .farEndSilent: return "No Audio From the Other Side"
+        case .callAudioMissing: return "The Other Side Isn\u{2019}t Being Recorded"
+        case .microphoneMissing: return "Your Microphone Isn\u{2019}t Being Recorded"
+        case .recordingNotSaved: return "The Recording Isn\u{2019}t Being Saved"
         case .importFailed: return "Import Failed"
         }
     }
