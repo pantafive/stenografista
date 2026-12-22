@@ -94,6 +94,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private var _config: Config?
     private var _memoryPollTimer: DispatchSourceTimer?
     var memoryAdmission: (UInt64) -> MemoryPressureGuard.Admission = MemoryPressureGuard.admission(requiredBytes:)
+    var makeRetranscriber: (Config, HostVoiceprintManager?) -> Transcriber = PostRecordingPipeline.makeTranscriber(config:hostVoiceprint:)
     private static let memoryPollInterval: TimeInterval = 30
 
     /// Add/replace a queued re-summarize request and persist it. Must be called on `queue`.
@@ -1045,7 +1046,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                 customPrompt: storedCustom,
                 summaryLanguage: settings.language,
                 summaryModel: settings.model,
-                saveSummaryDebug: globalConfig.saveSummaryDebug
+                saveSummaryDebug: globalConfig.saveDebugFiles
             )
 
             let metaForNames = RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))
@@ -1125,8 +1126,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             deferRequest("Another recording is being processed — this one is queued and will run next.")
             return
         }
-        let admission = MemoryPressureGuard.admission(
-            requiredBytes: transcriptionMinimumBytes(storedModel: settings.model))
+        let admission = memoryAdmission(transcriptionMinimumBytes(storedModel: settings.model))
         guard admission.admitted else {
             deferRequest("\(admission.shortfall). Queued — runs automatically later.")
             return
@@ -1137,7 +1137,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         var jobConfig = globalConfig
         if let model = STTModel(storedValue: settings.model) { jobConfig.sttModel = model }
         jobConfig.sttLanguage = settings.language
-        let temp = Self.makeTranscriber(config: jobConfig, hostVoiceprint: hostVoiceprint)
+        let temp = makeRetranscriber(jobConfig, hostVoiceprint)
         temp.onProgress = { [weak self] progress in
             guard let self else { return }
             self.queue.async {
@@ -1237,8 +1237,14 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         queue.async { self.summarizer?.setSummaryLanguage(language) }
     }
 
-    public func setSaveSummaryDebug(_ enabled: Bool) {
-        queue.async { self.summarizer?.setSaveSummaryDebug(enabled) }
+    public func setSaveDebugFiles(_ enabled: Bool) {
+        queue.async {
+            self._config?.saveDebugFiles = enabled
+            self.transcriber?.savesDebugFiles = enabled
+            self._activeRetranscriber?.savesDebugFiles = enabled
+            self.summarizer?.setSaveSummaryDebug(enabled)
+            self._activeSummarizer?.setSaveSummaryDebug(enabled)
+        }
     }
 
     public func setHostName(_ name: String?) {

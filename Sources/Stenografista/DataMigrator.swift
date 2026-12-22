@@ -50,6 +50,29 @@ public enum DataMigrator {
         migrateOutputDirectorySetting()
     }
 
+    // MARK: - Debug files saved by default before the switch covered them
+
+    private static let defaultDebugFilesHandledKey = "didHandleDefaultDebugFiles"
+
+    public static func removeDefaultDebugFiles(config: Config, defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: defaultDebugFilesHandledKey) else { return }
+        do {
+            if !config.saveDebugFiles {
+                let library = URL(fileURLWithPath: config.resolvedOutputDirectory)
+                let debugFiles = try FileManager.default.contentsOfDirectory(atPath: library.path).filter { name in
+                    PathUtils.transcriptDebugSuffixes.contains { name.hasSuffix("_\($0).json") }
+                }
+                for name in debugFiles {
+                    try FileManager.default.removeItem(at: library.appendingPathComponent(name))
+                }
+                Log.info("Removed \(debugFiles.count) transcript debug file(s)", tag: "Migration")
+            }
+            defaults.set(true, forKey: defaultDebugFilesHandledKey)
+        } catch {
+            Log.info("Failed to remove transcript debug files: \(error.localizedDescription)", tag: "Migration")
+        }
+    }
+
     private static func migrateOutputDirectorySetting() {
         let defaults = UserDefaults.standard
         guard let saved = defaults.string(forKey: "outputDirectory") else { return }

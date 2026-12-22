@@ -256,6 +256,10 @@ if !fileManager.fileExists(atPath: outputPath) {
     }
 }
 
+if config.workdirOverride == nil {
+    DataMigrator.removeDefaultDebugFiles(config: config)
+}
+
 fputs("Stenografista \(appVersion) starting\n", stderr)
 fputs("  Output directory: \(outputPath)\n", stderr)
 fputs("  Sample rate: \(config.sampleRate) Hz\n", stderr)

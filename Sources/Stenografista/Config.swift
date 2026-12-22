@@ -99,7 +99,7 @@ public struct Config {
     public var summaryModel: String
     public var summaryLanguage: String?
     public let summaryQuality: SummaryQuality = .quick
-    public var saveSummaryDebug: Bool
+    public var saveDebugFiles: Bool
     public var autoCleanAudioDays: Int
     public var consentTimeoutSeconds: Double
     public var hostName: String?
@@ -143,7 +143,7 @@ public struct Config {
         summaryCustomPrompt: String? = nil,
         summaryModel: String = Self.defaultSummaryModel,
         summaryLanguage: String? = nil,
-        saveSummaryDebug: Bool = false,
+        saveDebugFiles: Bool = false,
         autoCleanAudioDays: Int = 30,
         consentTimeoutSeconds: Double = 30.0,
         hostName: String? = nil,
@@ -167,7 +167,7 @@ public struct Config {
         self.summaryCustomPrompt = summaryCustomPrompt
         self.summaryModel = summaryModel
         self.summaryLanguage = summaryLanguage
-        self.saveSummaryDebug = saveSummaryDebug
+        self.saveDebugFiles = saveDebugFiles
         self.autoCleanAudioDays = autoCleanAudioDays
         self.consentTimeoutSeconds = consentTimeoutSeconds
         self.hostName = hostName

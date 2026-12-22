@@ -40,7 +40,7 @@ public enum ConfigStore {
         d.set(config.summaryLanguage, forKey: Key.summaryLanguage)
         d.set(config.autoCleanAudioDays, forKey: Key.autoCleanAudioDays)
         d.set(config.keepWAVFiles, forKey: Key.keepWAVFiles)
-        d.set(config.saveSummaryDebug, forKey: Key.saveSummaryDebug)
+        d.set(config.saveDebugFiles, forKey: Key.saveSummaryDebug)
         d.set(config.hostName, forKey: Key.hostName)
         d.set(config.mcpServerEnabled, forKey: Key.mcpServerEnabled)
         d.set(config.claudeDesktopBlocked, forKey: Key.claudeDesktopBlocked)
@@ -85,7 +85,7 @@ public enum ConfigStore {
             config.keepWAVFiles = d.bool(forKey: Key.keepWAVFiles)
         }
         if d.object(forKey: Key.saveSummaryDebug) != nil {
-            config.saveSummaryDebug = d.bool(forKey: Key.saveSummaryDebug)
+            config.saveDebugFiles = d.bool(forKey: Key.saveSummaryDebug)
         }
         if d.object(forKey: Key.gracePeriodSeconds) != nil {
             config.gracePeriodSeconds = d.double(forKey: Key.gracePeriodSeconds)
