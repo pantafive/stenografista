@@ -88,8 +88,14 @@ public final class MediaImportCoordinator: @unchecked Sendable {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        var reachedEnd = false
+        while !reachedEnd {
+            // Without a pool of its own, every chunk stays in memory until the import ends
+            try autoreleasepool {
+                let chunk = try handle.read(upToCount: 1 << 20) ?? Data()
+                hasher.update(data: chunk)
+                reachedEnd = chunk.isEmpty
+            }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
