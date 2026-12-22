@@ -10,7 +10,7 @@ private func clearConfigDefaults() {
         "sttModel", "sttEngine", "sttLanguage",
         "summaryPrompt", "summaryCustomPrompt", "summaryModel", "summaryLanguage",
         "summaryQuality", "preventSleepWhileProcessing", "preciseWordTiming", "summaryEnabled",
-        "sttModelMigrationNotice", "sttModelMigrationNotified"
+        "sttModelMigrationNotice", "sttModelMigrationNotified", "autoCleanAudioDays"
     ] {
         d.removeObject(forKey: key)
     }
@@ -108,6 +108,7 @@ struct ConfigPersistenceTests {
         config.sttModel = .whisperLargeTurbo
         config.sttLanguage = "de"
         config.preventSleepWhileProcessing = false
+        config.autoCleanAudioDays = 90
         ConfigStore.save(config)
 
         let loaded = ConfigStore.loadSaved()
@@ -116,6 +117,7 @@ struct ConfigPersistenceTests {
         #expect(loaded.sttModel == .whisperLargeTurbo)
         #expect(loaded.sttLanguage == "de")
         #expect(loaded.preventSleepWhileProcessing == false)
+        #expect(loaded.autoCleanAudioDays == 90)
     }
 
     @Test func savedGigaAMv3ChoiceMovesToMultilingualOnLargeMacs() throws {
@@ -269,11 +271,11 @@ struct ConfigPersistenceTests {
 // MARK: - Precise word timing default
 
 private func withIsolatedDefaults(_ body: (UserDefaults) -> Void) {
-    let suite = "stenografista.test.wordtiming-\(UUID().uuidString)"
+    let suite = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     // A unique suite name always yields a store.
     // swiftlint:disable:next force_unwrapping
     let store = UserDefaults(suiteName: suite)!
-    defer { store.removePersistentDomain(forName: suite) }
+    defer { try? FileManager.default.removeItem(atPath: suite + ".plist") }
     body(store)
 }
 

@@ -37,9 +37,9 @@ private let day: TimeInterval = 86_400
 }
 
 @Test func recordRoundTripsThroughUserDefaults() throws {
-    let suite = "systemAudioTest-\(UUID().uuidString)"
+    let suite = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     let store = try #require(UserDefaults(suiteName: suite))
-    defer { store.removePersistentDomain(forName: suite) }
+    defer { try? FileManager.default.removeItem(atPath: suite + ".plist") }
     #expect(ConfigStore.loadSystemAudioTest(from: store) == nil)
     let record = SystemAudioTestRecord(verdict: .heard, testedAt: now)
     ConfigStore.saveSystemAudioTest(record, to: store)
@@ -55,9 +55,9 @@ private let day: TimeInterval = 86_400
 }
 
 @Test func theAutomaticRunIsAttemptedOncePerInstall() throws {
-    let suite = "systemAudioAuto-\(UUID().uuidString)"
+    let suite = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
     let store = try #require(UserDefaults(suiteName: suite))
-    defer { store.removePersistentDomain(forName: suite) }
+    defer { try? FileManager.default.removeItem(atPath: suite + ".plist") }
     #expect(ConfigStore.systemAudioAutoTestAttempted(in: store) == false)
     ConfigStore.markSystemAudioAutoTestAttempted(in: store)
     #expect(ConfigStore.systemAudioAutoTestAttempted(in: store))
