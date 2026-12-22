@@ -18,6 +18,12 @@ public final class RecordingSession: AudioCaptureDelegate {
     public var onFarEndSilence: ((Bool) -> Void)?
     private var farEndWatch = FarEndSilenceWatch()
 
+    public var onProblemsChange: ((Set<AppErrorKind>) -> Void)?
+    public var expectsCallAudio: () -> Bool = { true }
+    private var watch: RecordingWatch
+    private let watchTimer: DispatchSourceTimer
+    private var problems: Set<AppErrorKind> = []
+
     private let soundLock = NSLock()
     private var _systemSoundHeardAt: Date?
     public var systemSoundHeardAt: Date? { soundLock.withLock { _systemSoundHeardAt } }
@@ -33,7 +39,7 @@ public final class RecordingSession: AudioCaptureDelegate {
     public let micPath: String
     public let systemPath: String
 
-    public init(config: Config) throws {
+    public init(config: Config, problemPatience: TimeInterval = 15) throws {
         self.config = config
         self.startTime = Date()
         self.sessionStartTime = CFAbsoluteTimeGetCurrent()
@@ -49,6 +55,12 @@ public final class RecordingSession: AudioCaptureDelegate {
         self.micPath = outputDirURL.appendingPathComponent("\(timestamp)_mic.wav").path
         self.systemPath = outputDirURL.appendingPathComponent("\(timestamp)_system.wav").path
 
+        watch = RecordingWatch(startedAt: ProcessInfo.processInfo.systemUptime, patience: problemPatience)
+        watchTimer = DispatchSource.makeTimerSource(queue: queue)
+        watchTimer.schedule(deadline: .now() + problemPatience / 5, repeating: problemPatience / 5)
+        watchTimer.setEventHandler { [weak self] in self?.checkForProblems() }
+        watchTimer.resume()
+
         log("Session started: \(micPath)")
     }
 
@@ -60,8 +72,10 @@ public final class RecordingSession: AudioCaptureDelegate {
             guard let self, !self.stopped else { return }
             do {
                 try self.writeSamples(samples, source: source, info: info, now: now)
+                self.watch.saved(source, at: ProcessInfo.processInfo.systemUptime)
             } catch {
-                self.log("Write error (\(source)): \(error)")
+                self.watch.failedToSave(source)
+                Log.throttled("Write error (\(source)): \(error)", tag: "Session", key: "write-error-\(source)")
             }
         }
     }
@@ -122,7 +136,10 @@ public final class RecordingSession: AudioCaptureDelegate {
     private func watchFarEnd(_ samples: Data, source: AudioSourceType, now: CFAbsoluteTime) {
         guard let onFarEndSilence, config.bitsPerSample == 16 else { return }
         let peak = FarEndSilenceWatch.peak(ofInt16: samples)
-        switch farEndWatch.observe(source, peak: peak, elapsed: now - sessionStartTime) {
+        let transition = farEndWatch.observe(
+            source, peak: peak, elapsed: now - sessionStartTime, callAudioMissing: problems.contains(.callAudioMissing)
+        )
+        switch transition {
         case .warn:
             log("System track digital zero for \(Int(FarEndSilenceWatch.systemSilence))s while the mic carries speech")
             onFarEndSilence(true)
@@ -132,6 +149,13 @@ public final class RecordingSession: AudioCaptureDelegate {
         case nil:
             break
         }
+    }
+
+    private func checkForProblems() {
+        let found = watch.problems(at: ProcessInfo.processInfo.systemUptime, expectsCallAudio: expectsCallAudio())
+        guard found != problems else { return }
+        problems = found
+        onProblemsChange?(found)
     }
 
     private static func carriesSound(_ samples: Data) -> Bool {
@@ -163,18 +187,18 @@ public final class RecordingSession: AudioCaptureDelegate {
 
         guard gap > thresholdFrames else { return }
 
-        try writeSilence(frames: gap, to: writer, bytesPerFrame: track.bytesPerFrame)
+        try writeSilence(frames: gap, to: writer, track: &track)
         let durationMs = Double(gap) / Double(track.sampleRate) * 1000.0
         log("\(label) silence inserted: \(gap) frames (\(String(format: "%.0f", durationMs))ms)")
-        track.framesWritten += gap
     }
 
-    private func writeSilence(frames: Int64, to writer: WAVWriter, bytesPerFrame: Int) throws {
+    private func writeSilence(frames: Int64, to writer: WAVWriter, track: inout TrackState) throws {
         let maxChunkFrames = 48000
         var remaining = frames
         while remaining > 0 {
             let chunk = min(Int(remaining), maxChunkFrames)
-            try writer.write(Data(count: chunk * bytesPerFrame))
+            try writer.write(Data(count: chunk * track.bytesPerFrame))
+            track.framesWritten += Int64(chunk)
             remaining -= Int64(chunk)
         }
     }
@@ -192,6 +216,7 @@ public final class RecordingSession: AudioCaptureDelegate {
                 return
             }
             self.stopped = true
+            self.watchTimer.cancel()
 
             if let w = self.micWriter {
                 do { try w.stop() } catch { self.log("Error stopping mic writer: \(error)") }

@@ -5,6 +5,7 @@ final class MockAudioCapture: AudioCapture {
     weak var delegate: AudioCaptureDelegate?
     var excludedBundleIDs: Set<String> = []
     var callAppFamilies: [String] = []
+    var expectsAudio = true
     var followedCallApps: [Set<String>] = []
 
     var startCallCount = 0

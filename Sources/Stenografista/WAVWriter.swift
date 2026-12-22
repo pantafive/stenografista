@@ -91,6 +91,7 @@ final class WAVWriter: AudioWriter {
                 throw WAVWriterError.notStarted
             }
 
+            try handle.seek(toOffset: UInt64(Self.headerSize) + UInt64(_bytesWritten))
             try handle.write(contentsOf: data)
             _bytesWritten += Int64(data.count)
 
@@ -187,7 +188,6 @@ final class WAVWriter: AudioWriter {
         )
         try handle.seek(toOffset: 0)
         try handle.write(contentsOf: header)
-        _ = try handle.seekToEnd()
     }
 }
 

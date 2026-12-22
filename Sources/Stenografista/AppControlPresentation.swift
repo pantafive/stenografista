@@ -71,6 +71,12 @@ public struct AppControlPresentation: Equatable {
         return " [\(s.fileQueueCurrent)/\(s.fileQueueTotal)]"
     }
 
+    public static func listedErrors(_ s: AppState) -> [AppError] {
+        guard s.state != .idle else { return s.errors }
+        let told = SidebarStatus.make(s).detail
+        return s.errors.filter { $0.message != told }
+    }
+
     public static func errorTitle(_ error: AppError) -> String {
         let title = "\(error.kind.displayName): \(error.message)"
         return title.count > 78 ? String(title.prefix(75)) + "..." : title

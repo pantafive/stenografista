@@ -68,6 +68,19 @@ struct AppControlPresentationTests {
         #expect(AppControlPresentation(state(.idle, decision: decision)).lastDecisionTitle == decision.menuTitle())
     }
 
+    @Test(arguments: [
+        AppErrorKind.recordingNotSaved, .callAudioMissing, .microphoneMissing, .farEndSilent, .missingPermissions
+    ])
+    func bug_menuTellsAFailureOfTheRecordingOnce(kind: AppErrorKind) {
+        let errors = [AppError(kind: .transcriptionFailed, message: "Model crashed"), AppError(kind: kind, message: "What to do")]
+        #expect(AppControlPresentation.listedErrors(state(.recording, errors: errors)).map(\.kind) == [.transcriptionFailed])
+    }
+
+    @Test func menuListsEveryErrorWithoutARecording() {
+        let error = AppError(kind: .transcriptionFailed, message: "Model crashed")
+        #expect(AppControlPresentation.listedErrors(state(.idle, errors: [error])).map(\.kind) == [.transcriptionFailed])
+    }
+
     @Test func errorTitleIsCutToMenuWidth() {
         let long = AppError(kind: .missingPermissions, message: String(repeating: "x", count: 200))
         let title = AppControlPresentation.errorTitle(long)

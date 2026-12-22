@@ -93,12 +93,12 @@ public enum AudioProcessQuery {
         }
     }
 
-    public static func anyProcessPlayingAudio() -> Bool {
+    public static func anyProcessPlayingAudio(except excluded: [AudioObjectID]) -> Bool {
         let processIDs = getProcessObjectList()
         let ownPID = ProcessInfo.processInfo.processIdentifier
 
         for processID in processIDs {
-            guard isRunningOutput(processID) else { continue }
+            guard !excluded.contains(processID), isRunningOutput(processID) else { continue }
             let pid = getPID(processID)
             guard pid != ownPID, pid > 0 else { continue }
             return true

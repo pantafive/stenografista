@@ -310,64 +310,84 @@ private func awaitState(_ app: App, _ expected: App.State, timeout: TimeInterval
     #expect(factory.lastSession?.mergeCallCount == 0)
 }
 
-// MARK: - No-Retry Tests
+// MARK: - Recording Problems
 
-@Test(.timeLimit(.minutes(1))) func audioCaptureFailureDisablesCaptureForFutureSessions() async throws {
-    let monitor = MockMicMonitor()
+@Test(.timeLimit(.minutes(1))) func bug_failedCallAudioCostsNeitherTheMicrophoneNorTheNextRecording() async throws {
     let factory = MockRecordingFactory()
     factory.shouldThrowCaptureOnStart = true
-    let config = makeConfig()
-    let app = App(config: config, micMonitor: monitor, factory: factory)
-
-    var errorCount = 0
-    app.onError = { _, _ in errorCount += 1 }
-
+    let app = App(config: makeConfig(), micMonitor: MockMicMonitor(), factory: factory)
     try app.start()
 
-    monitor.simulateActivation()
-    try await awaitState(app, .pendingConsent)
-    app.approveRecording()
+    app.manualStartRecording()
+    try await awaitState(app, .recording)
+    try await Task.sleep(nanoseconds: 100_000_000)
+
+    #expect(app.state == .recording)
+    #expect(factory.lastMicRecorder?.stopCallCount == 0)
+
+    app.stopRecording()
     try await awaitState(app, .idle)
-
-    #expect(app.audioCaptureDisabled)
-    #expect(errorCount == 1)
-
-    let captureCallCountAfterFirst = factory.makeCaptureCallCount
-
-    monitor.simulateDeactivation()
-    try await awaitState(app, .idle)
-    monitor.simulateActivation()
-    try await awaitState(app, .pendingConsent)
-    app.approveRecording()
+    app.manualStartRecording()
     try await awaitState(app, .recording)
 
-    #expect(factory.makeCaptureCallCount == captureCallCountAfterFirst)
-    #expect(errorCount == 1)
+    #expect(factory.makeCaptureCallCount == 2)
 }
 
-@Test(.timeLimit(.minutes(1))) func audioCaptureFailureOnlyReportsErrorOnce() async throws {
-    let monitor = MockMicMonitor()
+@Test(.timeLimit(.minutes(1))) func bug_userIsToldThatTheRecordingDidNotStart() async throws {
     let factory = MockRecordingFactory()
-    factory.shouldThrowCaptureOnStart = true
-    let config = makeConfig()
-    let app = App(config: config, micMonitor: monitor, factory: factory)
-
-    var errorTitles: [String] = []
-    app.onError = { title, _ in errorTitles.append(title) }
-
+    factory.shouldThrowOnMakeSession = true
+    let reporter = MockErrorReporter()
+    let app = App(config: makeConfig(), micMonitor: MockMicMonitor(), factory: factory, errorReporter: reporter)
     try app.start()
 
-    for _ in 0..<3 {
-        monitor.simulateDeactivation()
-        try await awaitState(app, .idle)
-        monitor.simulateActivation()
-        try await awaitState(app, .pendingConsent)
-        app.approveRecording()
-        try await Task.sleep(nanoseconds: 100_000_000)
-    }
+    app.manualStartRecording()
+    try await awaitState(app, .idle)
 
-    let audioCaptureErrors = errorTitles.filter { $0 == "Audio Capture Failed" }
-    #expect(audioCaptureErrors.count == 1)
+    #expect(reporter.reportedErrors.map(\.0) == [.outputDirectoryInaccessible])
+}
+
+@Test(.timeLimit(.minutes(1))) func bug_userIsToldWhatIsMissingDuringTheRecording() async throws {
+    let factory = MockRecordingFactory()
+    let reporter = MockErrorReporter()
+    let app = App(config: makeConfig(), micMonitor: MockMicMonitor(), factory: factory, errorReporter: reporter)
+    try app.start()
+    app.manualStartRecording()
+    try await awaitState(app, .recording)
+
+    factory.lastSession?.onProblemsChange?([.callAudioMissing])
+
+    #expect(app.state == .recording)
+    #expect(reporter.reportedErrors.map(\.0) == [.callAudioMissing])
+}
+
+@Test(.timeLimit(.minutes(1))) func recordingProblemsEndWithTheRecording() async throws {
+    let factory = MockRecordingFactory()
+    let reporter = MockErrorReporter()
+    let app = App(config: makeConfig(), micMonitor: MockMicMonitor(), factory: factory, errorReporter: reporter)
+    try app.start()
+    app.manualStartRecording()
+    try await awaitState(app, .recording)
+    let session = factory.lastSession
+
+    app.stopRecording()
+    try await awaitState(app, .idle)
+    session?.onProblemsChange?([.callAudioMissing])
+
+    #expect(app.state == .idle)
+    #expect(reporter.reportedErrors.isEmpty)
+    #expect(Set(reporter.resolvedKinds).isSuperset(of: RecordingWatch.advice.keys))
+}
+
+@Test(.timeLimit(.minutes(1))) func recordingExpectsCallAudioOnlyWhileTheCallPlays() async throws {
+    let factory = MockRecordingFactory()
+    let app = App(config: makeConfig(), micMonitor: MockMicMonitor(), factory: factory)
+    try app.start()
+    app.manualStartRecording()
+    try await awaitState(app, .recording)
+
+    factory.lastCapture?.expectsAudio = false
+
+    #expect(factory.lastSession?.expectsCallAudio() == false)
 }
 
 // MARK: - Suppression Tests

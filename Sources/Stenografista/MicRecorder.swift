@@ -7,6 +7,7 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
     public var onRestart: ((MicRestart) -> Void)?
 
     private let config: Config
+    private let isAllowed: () -> Bool
     private let control = DispatchQueue(label: "com.pantafive.stenografista.mic")
 
     private var engine: AVAudioEngine?
@@ -43,13 +44,20 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
 
     private static let tickInterval: TimeInterval = 5
 
-    public init(config: Config) {
+    public init(
+        config: Config,
+        isAllowed: @escaping () -> Bool = {
+            ![.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio))
+        }
+    ) {
         self.config = config
+        self.isAllowed = isAllowed
     }
 
     public func start() throws {
         try control.sync {
             guard !isRunning else { return }
+            guard isAllowed() else { throw MicRecorderError.notAllowed }
             generation += 1
             outputRate = nil
             routeGuard = MicRouteGuard()
@@ -422,6 +430,7 @@ final class MicTapPipeline {
 enum MicRecorderError: Error, LocalizedError {
     case cannotCreateFormat
     case noInputFormat
+    case notAllowed
 
     var errorDescription: String? {
         switch self {
@@ -429,6 +438,8 @@ enum MicRecorderError: Error, LocalizedError {
             return "Cannot create mono audio format for microphone tap"
         case .noInputFormat:
             return "The input device reports no audio format (no microphone, or a route mid-change)"
+        case .notAllowed:
+            return "Microphone access is off for Stenografista"
         }
     }
 }

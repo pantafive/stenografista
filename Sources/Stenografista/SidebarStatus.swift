@@ -42,7 +42,6 @@ public struct SidebarStatus: Equatable {
     public static let starting = Self(tone: .neutral, title: "Starting\u{2026}")
 
     public static let idleHint = "Recording starts when an app takes the microphone."
-    public static let farEndHint = "You are speaking, but the call has been silent for 5 min."
     public static let holdHint = "The microphone is off but the call still plays. Keeps recording up to 15 min."
 
     public static func make(
@@ -80,18 +79,35 @@ public struct SidebarStatus: Equatable {
         status.label = stopping ? title : "Recording"
         status.badge = elapsed.map(elapsedText)
         status.compact = status.badge ?? status.label
-        if !stopping, s.errors.contains(where: { $0.kind == .farEndSilent }) {
+        if !stopping, let problem = recordingProblem(in: s.errors) {
             status.tone = .warning
-            status.title = "No audio from the other side"
-            status.detail = farEndHint
+            status.title = problem.title
+            status.detail = problem.detail
             status.label = nil
             status.badge = nil
-            status.compact = "No audio"
+            status.compact = problem.compact
         } else if s.isHoldingAfterMicRelease {
             status.detail = holdHint
             status.badge = "mic off"
         }
         return status
+    }
+
+    private static func recordingProblem(in errors: [AppError]) -> (title: String, detail: String, compact: String)? {
+        func message(_ kind: AppErrorKind) -> String? { errors.first { $0.kind == kind }?.message }
+        if let detail = message(.recordingNotSaved) {
+            return ("The recording isn\u{2019}t being saved", detail, "Not saved")
+        }
+        if let detail = message(.callAudioMissing) {
+            return ("The other side isn\u{2019}t being recorded", detail, "No audio")
+        }
+        if let detail = message(.microphoneMissing) {
+            return ("Your microphone isn\u{2019}t being recorded", detail, "No mic")
+        }
+        if let detail = message(.farEndSilent) {
+            return ("No audio from the other side", detail, "No audio")
+        }
+        return nil
     }
 
     private static func idle(_ s: AppState, processingTitle: String?) -> Self {

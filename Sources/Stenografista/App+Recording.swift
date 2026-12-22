@@ -52,6 +52,7 @@ extension App {
         micMonitor.stopDeactivationPolling()
         micRecorder?.stop()
         errorReporter.resolve(.farEndSilent)
+        showRecordingProblems([])
 
         let captureToStop = audioCapture
         let sessionToStop = session
@@ -140,6 +141,13 @@ extension App {
         _lastDecision = nil
         do {
             var result = try factory.makeSession(config: _config)
+            errorReporter.resolve(.outputDirectoryInaccessible)
+            result.session.onProblemsChange = { [weak self, weak session = result.session] problems in
+                self?.queue.async {
+                    guard let self, let session, self.session === session else { return }
+                    self.showRecordingProblems(problems)
+                }
+            }
             result.session.onCaptureSilent = { [weak self] message in
                 guard let self else { return }
                 self.log("Silent capture alarm: \(message)")
@@ -193,27 +201,19 @@ extension App {
                 )
                 : []
 
-            if !audioCaptureDisabled {
-                var capture = factory.makeAudioCapture(config: _config)
-                capture.delegate = result.session
-                capture.excludedBundleIDs = blacklist.blacklistedBundleIDs
-                capture.callAppFamilies = callFamilies
-                self.audioCapture = capture
+            var capture = factory.makeAudioCapture(config: _config)
+            capture.delegate = result.session
+            capture.excludedBundleIDs = blacklist.blacklistedBundleIDs
+            capture.callAppFamilies = callFamilies
+            self.audioCapture = capture
+            result.session.expectsCallAudio = { capture.expectsAudio }
 
-                Task { [weak self] in
-                    do {
-                        try await capture.start()
-                    } catch {
-                        guard let self else { return }
-                        self.log("Failed to start audio capture (will not retry): \(error.localizedDescription)")
-                        self.onError?("Audio Capture Failed", error.localizedDescription)
-                        self.queue.async { [weak self] in
-                            self?.handle(.captureStartFailed)
-                        }
-                    }
+            Task { [weak self] in
+                do {
+                    try await capture.start()
+                } catch {
+                    self?.log("Failed to start audio capture: \(error.localizedDescription)")
                 }
-            } else {
-                log("System audio capture disabled after previous failure — recording mic only")
             }
 
             let micRec = factory.makeMicRecorder(config: _config)
@@ -237,8 +237,21 @@ extension App {
             }
         } catch {
             log("Failed to start recording session: \(error.localizedDescription)")
-            onError?("Recording Failed", error.localizedDescription)
+            errorReporter.report(
+                .outputDirectoryInaccessible,
+                message: "Stenografista can\u{2019}t open its recordings folder. Check that the disk has free space and try again."
+            )
             handle(.recordingStartFailed)
+        }
+    }
+
+    func showRecordingProblems(_ problems: Set<AppErrorKind>) {
+        for (kind, advice) in RecordingWatch.advice {
+            if problems.contains(kind) {
+                errorReporter.report(kind, message: advice)
+            } else {
+                errorReporter.resolve(kind)
+            }
         }
     }
 
@@ -246,6 +259,7 @@ extension App {
         micMonitor.stopDeactivationPolling()
         micRecorder?.stop()
         errorReporter.resolve(.farEndSilent)
+        showRecordingProblems([])
 
         let captureToStop = audioCapture
         let sessionToStop = session

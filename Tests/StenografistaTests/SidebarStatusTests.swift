@@ -104,7 +104,22 @@ struct SidebarStatusTests {
         let status = SidebarStatus.make(state(.recording, errors: [silent]), elapsed: 10)
         #expect(status.tone == .warning)
         #expect(status.title == "No audio from the other side")
-        #expect(status.detail == SidebarStatus.farEndHint)
+        #expect(status.detail == FarEndSilenceWatch.message)
+        #expect(status.actions == [.stop, .discard])
+    }
+
+    @Test(arguments: [
+        (AppErrorKind.recordingNotSaved, "The recording isn\u{2019}t being saved", "Not saved"),
+        (.callAudioMissing, "The other side isn\u{2019}t being recorded", "No audio"),
+        (.microphoneMissing, "Your microphone isn\u{2019}t being recorded", "No mic")
+    ])
+    func missingAudioWarnsWhileRecording(kind: AppErrorKind, title: String, compact: String) {
+        let problem = AppError(kind: kind, message: "What to do")
+        let status = SidebarStatus.make(state(.recording, errors: [problem]), elapsed: 10)
+        #expect(status.tone == .warning)
+        #expect(status.title == title)
+        #expect(status.detail == "What to do")
+        #expect(status.compactTitle == compact)
         #expect(status.actions == [.stop, .discard])
     }
 

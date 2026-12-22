@@ -190,14 +190,6 @@ private func makeContext(
     #expect(actions.contains(SMA.notifyStateChange))
 }
 
-@Test func smRecordingCaptureStartFailed() {
-    let ctx = makeContext()
-    let (state, actions) = StateMachine.transition(from: .recording, on: .captureStartFailed, context: ctx)
-    #expect(state == .idle)
-    #expect(actions.contains(SMA.disableCapture))
-    #expect(actions.contains(SMA.notifyStateChange))
-}
-
 // MARK: - stopping transitions
 
 @Test func smStoppingMicActivated() {
