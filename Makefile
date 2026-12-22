@@ -172,6 +172,8 @@ SIGN_IDENTITY := $(or $(DEVID_IDENTITY),$(shell security find-identity -v -p cod
 NOTARIZE_PROFILE = Stenografista-Notarize
 
 sign: bundle
+	@/usr/libexec/PlistBuddy -c "Print :LSEnvironment:MallocLargeCache" $(APP_BUNDLE)/Contents/Info.plist | grep -qx 0 \
+		|| { echo "ERROR: Info.plist must set MallocLargeCache=0, or an idle app keeps the memory of its last job"; exit 1; }
 	@if [ "$(APP_BUNDLE)/Contents/MacOS/$(BINARY_NAME)" -nt "$(APP_BUNDLE)/Contents/_CodeSignature/CodeResources" ] 2>/dev/null \
 	   || [ "$(APP_BUNDLE)/Contents/MacOS/$(BROWSER_HOST_NAME)" -nt "$(APP_BUNDLE)/Contents/_CodeSignature/CodeResources" ] 2>/dev/null \
 	   || [ ! -f "$(APP_BUNDLE)/Contents/_CodeSignature/CodeResources" ]; then \
