@@ -1,6 +1,8 @@
 import AppKit
 
 final class AboutViewController: NSObject {
+    static let websiteURL = URL(string: "https://stenografista.com")!
+
     private(set) lazy var view: NSView = buildView()
 
     private func buildView() -> NSView {
@@ -22,10 +24,11 @@ final class AboutViewController: NSObject {
         taglineLabel.font = NSFont.systemFont(ofSize: 12, weight: .regular)
         taglineLabel.textColor = .secondaryLabelColor
 
-        let websiteButton = NSButton(title: "stenografista.app", target: self, action: #selector(openWebsite))
+        let websiteAddress = Self.websiteURL.formatted(.url.scheme(.never))
+        let websiteButton = NSButton(title: websiteAddress, target: self, action: #selector(openWebsite))
         websiteButton.bezelStyle = .inline
         websiteButton.isBordered = false
-        websiteButton.attributedTitle = NSAttributedString(string: "stenografista.app", attributes: [
+        websiteButton.attributedTitle = NSAttributedString(string: websiteAddress, attributes: [
             .font: NSFont.systemFont(ofSize: 12),
             .foregroundColor: NSColor.linkColor,
             .underlineStyle: NSUnderlineStyle.single.rawValue
@@ -197,6 +200,6 @@ IN THE SOFTWARE.
     // MARK: - Actions
 
     @objc private func openWebsite() {
-        NSWorkspace.shared.open(URL(string: "https://stenografista.app")!)
+        NSWorkspace.shared.open(Self.websiteURL)
     }
 }

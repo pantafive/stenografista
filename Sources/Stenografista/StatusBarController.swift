@@ -279,7 +279,7 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func openWebsite() {
-        NSWorkspace.shared.open(URL(string: "https://stenografista.app")!)
+        NSWorkspace.shared.open(AboutViewController.websiteURL)
     }
 
     @objc private func importMedia() {
