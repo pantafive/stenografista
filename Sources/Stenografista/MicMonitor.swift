@@ -24,6 +24,7 @@ final class MicMonitor: MicMonitoring {
     private var callFamilies: [String] = []
     private var micReleasedAt: Date?
     private var callAudioHeardAt: () -> Date? = { nil }
+    private var callWatch = CallWatch()
 
     init(
         config: Config,
@@ -88,16 +89,33 @@ final class MicMonitor: MicMonitoring {
             self.callFamilies = callFamilies
             self.micReleasedAt = nil
             self.callAudioHeardAt = callAudioHeardAt
-
-            let timer = DispatchSource.makeTimerSource(queue: self.queue)
-            timer.schedule(deadline: .now() + self.pollInterval, repeating: self.pollInterval)
-            timer.setEventHandler { [weak self] in
-                self?.pollOnce()
-            }
-            timer.resume()
-            self.pollingTimer = timer
+            self.startPollingTimer { $0.pollOnce() }
             log("Deactivation polling started (\(self.pollInterval)s interval, process-level query)")
         }
+    }
+
+    func startCallWatch(excluding excludedApps: Set<String>, callAudioHeardAt: @escaping () -> Date?) {
+        queue.async { [weak self] in
+            guard let self, self.isMonitoring else { return }
+
+            self.stopDeactivationPollingInternal()
+            self.callWatch = CallWatch(excludedApps: excludedApps)
+            self.callAudioHeardAt = callAudioHeardAt
+            self.startPollingTimer { $0.watchCalls() }
+            log("Call watch started (\(self.pollInterval)s interval, process-level query)")
+        }
+    }
+
+    /// Must be called on queue.
+    private func startPollingTimer(_ poll: @escaping (MicMonitor) -> Void) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + pollInterval, repeating: pollInterval)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            poll(self)
+        }
+        timer.resume()
+        pollingTimer = timer
     }
 
     func stopDeactivationPolling() {
@@ -145,6 +163,19 @@ final class MicMonitor: MicMonitoring {
             isPolling = false
             pollInProgress = false
         }
+    }
+
+    private func watchCalls() {
+        let before = callWatch.endedCall
+        callWatch.observe(
+            micApps: micUsers(),
+            playingApps: AudioProcessQuery.bundleIDsPlayingOutput(),
+            callAudioHeardAt: callAudioHeardAt(),
+            now: Date()
+        )
+        guard callWatch.endedCall != before else { return }
+        log(callWatch.endedCall.map { "\($0.appName) call ended, the manual recording goes on" } ?? "New call during the manual recording")
+        delegate?.micMonitorDidChangeEndedCall(callWatch.endedCall)
     }
 
     private func shouldHoldAfterMicRelease() -> Bool {

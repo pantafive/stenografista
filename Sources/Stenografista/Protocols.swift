@@ -24,6 +24,8 @@ public struct AppState {
     public var isHoldingAfterMicRelease = false
     public var processingPath: String?
     public var notice: AppNotice?
+    public var isRecordingUntilStopped = false
+    public var endedCall: EndedCall?
 }
 
 /// A one-time message shown in the app until dismissed, so it is seen when system notifications are off.
@@ -230,6 +232,7 @@ public protocol MicMonitorDelegate: AnyObject {
     func micMonitorDidDetectDeactivation()
     func micMonitorDidHoldRecording(playingApps: [String])
     func micMonitorDidPoll(callApps: Set<String>)
+    func micMonitorDidChangeEndedCall(_ call: EndedCall?)
 }
 
 public extension MicMonitorDelegate {
@@ -246,5 +249,6 @@ public protocol MicMonitoring {
 
     func stopMonitoring()
     func startDeactivationPolling(callFamilies: [String], callAudioHeardAt: @escaping () -> Date?)
+    func startCallWatch(excluding excludedApps: Set<String>, callAudioHeardAt: @escaping () -> Date?)
     func stopDeactivationPolling()
 }

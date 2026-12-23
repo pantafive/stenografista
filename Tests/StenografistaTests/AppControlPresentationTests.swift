@@ -39,6 +39,17 @@ struct AppControlPresentationTests {
         #expect(!p.canStart)
         #expect(p.canStop)
         #expect(p.canDiscard)
+        #expect(p.stopTitle == "Stop Recording")
+        #expect(p.stopToolTip == nil)
+    }
+
+    @Test func stopItemNamesARecordingThatRunsUntilStopped() {
+        var manual = state(.recording)
+        manual.isRecordingUntilStopped = true
+        let p = AppControlPresentation(manual)
+        #expect(p.stopTitle == "Stop Manual Recording")
+        #expect(p.stopToolTip == "You started this recording by hand, so Stenografista can\u{2019}t tell when it should stop. "
+            + "It keeps recording until you stop it.")
     }
 
     @Test func stoppingShowsStopDisabled() {

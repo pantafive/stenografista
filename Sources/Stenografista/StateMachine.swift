@@ -46,6 +46,7 @@ public enum StateMachine {
         public let isMonitoring: Bool
         public let suppressRecording: Bool
         public let recordingConfirmed: Bool
+        public let isRecordingUntilStopped: Bool
         public let consentTimeoutSeconds: TimeInterval
         public let gracePeriodSeconds: TimeInterval
 
@@ -53,12 +54,14 @@ public enum StateMachine {
             isMonitoring: Bool,
             suppressRecording: Bool,
             recordingConfirmed: Bool,
+            isRecordingUntilStopped: Bool,
             consentTimeoutSeconds: TimeInterval,
             gracePeriodSeconds: TimeInterval
         ) {
             self.isMonitoring = isMonitoring
             self.suppressRecording = suppressRecording
             self.recordingConfirmed = recordingConfirmed
+            self.isRecordingUntilStopped = isRecordingUntilStopped
             self.consentTimeoutSeconds = consentTimeoutSeconds
             self.gracePeriodSeconds = gracePeriodSeconds
         }
@@ -161,6 +164,9 @@ public enum StateMachine {
             return (.recording, [.setMicActive(true)])
 
         case (.recording, .micDeactivated):
+            if context.isRecordingUntilStopped {
+                return (.recording, [.setMicActive(false)])
+            }
             return (.stopping, [
                 .setMicActive(false),
                 .clearSuppression,

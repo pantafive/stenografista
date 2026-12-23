@@ -10,6 +10,7 @@ final class MockMicMonitor: MicMonitoring {
     var deactivationPollingStarted = false
     var deactivationPollingStopped = false
     var pollingCallFamilies: [String] = []
+    var callWatchStarted = false
 
     var micActiveOnStartup = false
 
@@ -30,6 +31,10 @@ final class MockMicMonitor: MicMonitoring {
     func startDeactivationPolling(callFamilies: [String], callAudioHeardAt _: @escaping () -> Date?) {
         deactivationPollingStarted = true
         pollingCallFamilies = callFamilies
+    }
+
+    func startCallWatch(excluding _: Set<String>, callAudioHeardAt _: @escaping () -> Date?) {
+        callWatchStarted = true
     }
 
     func stopDeactivationPolling() {

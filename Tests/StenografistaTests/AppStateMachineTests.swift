@@ -550,6 +550,91 @@ private func awaitState(_ app: App, _ expected: App.State, timeout: TimeInterval
     #expect(factory.makeSessionCallCount == 1)
 }
 
+// MARK: - Recording that runs until stopped
+
+private func startManualRecording(
+    micApps: [TriggeringApp]
+) async throws -> (app: App, monitor: MockMicMonitor, factory: MockRecordingFactory) {
+    let monitor = MockMicMonitor()
+    let factory = MockRecordingFactory()
+    let app = App(config: makeConfig(), micMonitor: monitor, factory: factory)
+    app.externalAppsUsingMic = { micApps }
+    try app.start()
+    app.manualStartRecording()
+    try await awaitState(app, .recording)
+    return (app, monitor, factory)
+}
+
+private func snapshot(_ app: App) -> AppState {
+    app.queue.sync { app.buildStateSnapshot() }
+}
+
+@Test(.timeLimit(.minutes(1))) func manualStartWithoutACallRecordsUntilStopped() async throws {
+    let (app, monitor, _) = try await startManualRecording(micApps: [])
+    #expect(snapshot(app).isRecordingUntilStopped)
+    #expect(monitor.callWatchStarted)
+    #expect(!monitor.deactivationPollingStarted)
+
+    app.stopRecording()
+    try await awaitState(app, .idle)
+    #expect(!snapshot(app).isRecordingUntilStopped)
+}
+
+@Test(.timeLimit(.minutes(1))) func manualStartDuringACallStopsWithTheCall() async throws {
+    let zoom = TriggeringApp(bundleID: "us.zoom.xos", name: "zoom.us")
+    let (app, monitor, factory) = try await startManualRecording(micApps: [zoom])
+    #expect(!snapshot(app).isRecordingUntilStopped)
+    #expect(monitor.deactivationPollingStarted)
+    #expect(!monitor.callWatchStarted)
+
+    app.queue.sync { app.externalAppsUsingMic = { [] } }
+    monitor.simulateDeactivation()
+    try await awaitState(app, .idle)
+    #expect(factory.lastSession?.stopCallCount == 1)
+}
+
+extension AppBlacklistTests {
+    @Test(.timeLimit(.minutes(1))) func manualStartWithOnlyAnExcludedAppOnTheMicRecordsUntilStopped() async throws {
+        let memos = TriggeringApp(bundleID: "com.apple.VoiceMemos", name: "Voice Memos")
+        AppBlacklist().add(bundleID: memos.bundleID, name: memos.name)
+        let (app, monitor, _) = try await startManualRecording(micApps: [memos])
+        #expect(snapshot(app).isRecordingUntilStopped)
+
+        monitor.simulateDeactivation()
+        #expect(app.state == .recording)
+    }
+}
+
+@Test(.timeLimit(.minutes(1))) func recordingUntilStoppedSurvivesAMicRestart() async throws {
+    let (app, monitor, _) = try await startManualRecording(micApps: [])
+
+    monitor.simulateDeactivation()
+    #expect(app.state == .recording)
+    monitor.simulateActivation()
+    #expect(app.state == .recording)
+}
+
+@Test(.timeLimit(.minutes(1))) func endedCallIsShownUntilTheRecordingStops() async throws {
+    let (app, monitor, _) = try await startManualRecording(micApps: [])
+    let call = EndedCall(appName: "Zoom", endedAt: Date())
+
+    monitor.delegate?.micMonitorDidChangeEndedCall(call)
+    #expect(snapshot(app).endedCall == call)
+
+    app.stopRecording()
+    try await awaitState(app, .idle)
+    #expect(snapshot(app).endedCall == nil)
+}
+
+@Test(.timeLimit(.minutes(1))) func endedCallReportedAfterTheRecordingIsIgnored() async throws {
+    let (app, monitor, _) = try await startManualRecording(micApps: [])
+    app.stopRecording()
+    try await awaitState(app, .idle)
+
+    monitor.delegate?.micMonitorDidChangeEndedCall(EndedCall(appName: "Zoom", endedAt: Date()))
+    #expect(snapshot(app).endedCall == nil)
+}
+
 // MARK: - Last auto-record decision
 
 @Test(.timeLimit(.minutes(1))) func excludedAppOnTheMicRecordsTheDecision() async throws {

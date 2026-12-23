@@ -9,6 +9,7 @@ public final class StatusBarController: NSObject {
     // swiftlint:disable implicitly_unwrapped_optional
     // Assigned unconditionally in setupMenu(), called from init().
     private var statusMenuItem: NSMenuItem!
+    private var endedCallMenuItem: NSMenuItem!
     private var toggleMenuItem: NSMenuItem!
     private var discardMenuItem: NSMenuItem!
     private var startRecordingMenuItem: NSMenuItem!
@@ -97,6 +98,10 @@ public final class StatusBarController: NSObject {
         statusMenuItem.isEnabled = false
         menu.addItem(statusMenuItem)
 
+        endedCallMenuItem = disabledItem("")
+        endedCallMenuItem.isHidden = true
+        menu.addItem(endedCallMenuItem)
+
         lastDecisionMenuItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         lastDecisionMenuItem.isEnabled = false
         lastDecisionMenuItem.isHidden = true
@@ -146,9 +151,12 @@ public final class StatusBarController: NSObject {
         menu.addItem(quit)
 
         let accent = NSColor(named: "AccentColor") ?? BrandColors.accent
+        endedCallMenuItem.image = NSImage(systemSymbolName: "phone.down.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .medium).applying(.init(paletteColors: [accent])))
         let icons: [(NSMenuItem, String?, NSColor?)] = [
             (openItem, "macwindow", nil),
             (statusMenuItem, nil, nil),
+            (endedCallMenuItem, nil, nil),
             (lastDecisionMenuItem, nil, nil),
             (errorHeaderItem, "exclamationmark.triangle", accent),
             (startRecordingMenuItem, "circle.fill", accent),
@@ -332,6 +340,8 @@ public final class StatusBarController: NSObject {
         startRecordingMenuItem.isHidden = !presentation.canStart
         lastDecisionMenuItem.attributedTitle = StatusMenuHeader.note(presentation.lastDecisionTitle ?? "")
         lastDecisionMenuItem.isHidden = presentation.lastDecisionTitle == nil
+        toggleMenuItem.title = presentation.stopTitle
+        toggleMenuItem.toolTip = presentation.stopToolTip
         refreshStatusHeader()
         toggleMenuItem.isHidden = !presentation.showsStop
         if s.state == .idle, s.isTranscribing {
@@ -709,7 +719,7 @@ extension StatusBarController {
             menu.addItem(dockItem("Start Recording", #selector(manualStartRecording)))
         }
         if presentation.showsStop {
-            let stop = dockItem("Stop Recording", #selector(toggleMonitoring))
+            let stop = dockItem(presentation.stopTitle, #selector(toggleMonitoring))
             stop.isEnabled = presentation.canStop
             menu.addItem(stop)
             menu.addItem(dockItem("Discard Recording\u{2026}", #selector(discardRecording)))
@@ -750,7 +760,8 @@ extension StatusBarController: NSMenuItemValidation {
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(toggleRecording):
-            menuItem.title = presentation.showsStop ? "Stop Recording" : "Start Recording"
+            menuItem.title = presentation.showsStop ? presentation.stopTitle : "Start Recording"
+            menuItem.toolTip = presentation.stopToolTip
             return presentation.canStart || presentation.canStop
         case #selector(toggleMonitoring):
             return presentation.canStop
@@ -836,6 +847,8 @@ extension StatusBarController: NSMenuDelegate {
         case .idle: subtitle = busy || s.memoryDeferredCount > 0 ? status.detail ?? presentation.statusTitle : nil
         }
         statusMenuItem.attributedTitle = StatusMenuHeader.title(status.title, subtitle: subtitle)
+        endedCallMenuItem.attributedTitle = s.endedCall.map { StatusMenuHeader.note($0.menuTitle(now: Date())) }
+        endedCallMenuItem.isHidden = s.endedCall == nil
         if let menu = statusItem.menu { AccentMenuItemView.refresh(menu) }
     }
 }
@@ -847,7 +860,7 @@ enum StatusMenuHeader {
         ])
         if let subtitle, !subtitle.isEmpty {
             text.append(NSAttributedString(string: "\n" + subtitle, attributes: [
-                .font: NSFont.menuFont(ofSize: 11), .foregroundColor: NSColor.disabledControlTextColor
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.disabledControlTextColor
             ]))
         }
         return text

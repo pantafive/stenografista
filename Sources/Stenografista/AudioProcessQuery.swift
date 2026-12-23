@@ -5,7 +5,8 @@ public enum AudioProcessQuery {
     static let micMonitorExclusions: Set<String> = ["dev.pantafive.fader", "com.apple.CoreSpeech"]
 
     static func appName(bundleID: String) -> String {
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.localizedName ?? bundleID
+        let family = TapScope.family(of: bundleID)
+        return NSRunningApplication.runningApplications(withBundleIdentifier: family).first?.localizedName ?? family
     }
 
     static func excludingMicMonitors(_ apps: [TriggeringApp]) -> [TriggeringApp] {
@@ -52,7 +53,7 @@ public enum AudioProcessQuery {
                 if verbose { Log.info("Found mic-using app: \(name) (\(bundleID), pid=\(pid))", tag: "AudioProcessQuery") }
             } else {
                 if let bundleID = getBundleID(processID) {
-                    results.append(TriggeringApp(bundleID: bundleID, name: bundleID))
+                    results.append(TriggeringApp(bundleID: bundleID, name: appName(bundleID: bundleID)))
                     if verbose { Log.info("Found mic-using process via CoreAudio: \(bundleID) (pid=\(pid))", tag: "AudioProcessQuery") }
                 } else if verbose {
                     Log.info("Found mic-using process with pid=\(pid) but no bundle ID", tag: "AudioProcessQuery")
