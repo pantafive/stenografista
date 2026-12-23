@@ -94,6 +94,46 @@ private func makeHome() throws -> String {
     #expect((entry?["headers"] as? [String: String])?["Authorization"]?.hasPrefix("Bearer ") == true)
 }
 
+@Test(arguments: [
+    (AgentRegistrar.Agent.claudeCode, "/.claude.json", Data(#"{"mcpServers": {"other": "#.utf8)),
+    (.cursor, "/.cursor/mcp.json", Data(#"["other"]"#.utf8)),
+    (.codex, "/.codex/config.toml", Data("model = \"".utf8) + [0xFF])
+])
+func bug_registrationLeavesSettingsThatCannotBeReadAsTheyAre(agent: AgentRegistrar.Agent, path: String, unreadable: Data) throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    let config = URL(fileURLWithPath: home + path)
+    try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try unreadable.write(to: config)
+
+    #expect(throws: (any Error).self) { try AgentRegistrar(home: home).setRegistered(true, agent) }
+
+    #expect(try Data(contentsOf: config) == unreadable)
+}
+
+@Test func codexRegistrationCreatesConfigFile() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    try FileManager.default.createDirectory(atPath: home + "/.codex", withIntermediateDirectories: true)
+    let registrar = AgentRegistrar(home: home)
+
+    try registrar.setRegistered(true, .codex)
+
+    #expect(registrar.isRegistered(.codex))
+}
+
+@Test func cursorRegistrationFillsAnEmptyFile() throws {
+    let home = try makeHome()
+    defer { try? FileManager.default.removeItem(atPath: home) }
+    try FileManager.default.createDirectory(atPath: home + "/.cursor", withIntermediateDirectories: true)
+    try "\n".write(toFile: home + "/.cursor/mcp.json", atomically: true, encoding: .utf8)
+    let registrar = AgentRegistrar(home: home)
+
+    try registrar.setRegistered(true, .cursor)
+
+    #expect(registrar.isRegistered(.cursor))
+}
+
 private func codexConfig(home: String) throws -> String {
     try String(contentsOfFile: home + "/.codex/config.toml", encoding: .utf8)
 }

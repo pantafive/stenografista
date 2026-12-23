@@ -150,6 +150,7 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
     private let saveQueue = DispatchQueue(label: "stenografista.speaker-registry.save", qos: .utility)
     private var entries: [UUID: SpeakerEntry] = [:]
     private let storagePath: String
+    private var wasDamaged = false
 
     // MARK: - Init
 
@@ -179,6 +180,8 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
         }
 
         if lock.withLock({ entries.isEmpty }) {
+            migrateHostVoiceprint(from: vpPath)
+        } else if wasDamaged, !allSpeakers().contains(where: \.isHost) {
             migrateHostVoiceprint(from: vpPath)
         }
     }
@@ -444,7 +447,15 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
             let data = try Data(contentsOf: URL(fileURLWithPath: storagePath))
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
-            let loaded = try decoder.decode([SpeakerEntry].self, from: data)
+            let loaded: [SpeakerEntry]
+            do {
+                loaded = try decoder.decode([SpeakerEntry].self, from: data)
+            } catch {
+                UnreadableFile.setAside(storagePath)
+                wasDamaged = true
+                loaded = Self.readableEntries(in: data, decoder: decoder)
+                Log.info("Speaker registry is damaged, read \(loaded.count) entries: \(error)", tag: "SpeakerRegistry")
+            }
 
             var valid: [UUID: SpeakerEntry] = [:]
             for var entry in loaded {
@@ -485,8 +496,27 @@ public final class SpeakerRegistry: SpeakerRegistering, @unchecked Sendable {
             if needsSave { save() }
             Log.info("Loaded \(valid.count) speakers from registry", tag: "SpeakerRegistry")
         } catch {
+            UnreadableFile.setAside(storagePath)
             Log.info("Failed to load speaker registry: \(error)", tag: "SpeakerRegistry")
         }
+    }
+
+    private static func readableEntries(in data: Data, decoder: JSONDecoder) -> [SpeakerEntry] {
+        let entryStart = Data("\n  {".utf8), entryEnd = Data("\n  }".utf8), firstFieldBehindTheSamples = Data("\n    \"id\"".utf8)
+        var people: [SpeakerEntry] = []
+        var rest = data
+        while let end = rest.range(of: entryEnd)?.upperBound {
+            let part = rest[..<end]
+            rest = rest[end...]
+            if let start = part.range(of: entryStart, options: .backwards)?.lowerBound,
+               let whole = try? decoder.decode(SpeakerEntry.self, from: part[start...]) {
+                people.append(whole)
+            } else if let id = part.range(of: firstFieldBehindTheSamples, options: .backwards)?.lowerBound,
+                      let withoutSamples = try? decoder.decode(SpeakerEntry.self, from: Data("{".utf8) + part[id...]), !withoutSamples.isHost {
+                people.append(withoutSamples)
+            }
+        }
+        return people
     }
 
     private static func migrateLegacyEntries(_ valid: inout [UUID: SpeakerEntry]) -> Bool {

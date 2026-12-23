@@ -34,12 +34,12 @@ public struct AgentRegistrar {
     public func isRegistered(_ agent: Agent) -> Bool {
         switch agent {
         case .claudeCode:
-            return (readJSON(configPath(agent))?["mcpServers"] as? [String: Any])?["stenografista"] != nil
+            return ((try? readJSON(configPath(agent)))?["mcpServers"] as? [String: Any])?["stenografista"] != nil
         case .codex:
             let text = (try? String(contentsOfFile: configPath(agent), encoding: .utf8)) ?? ""
             return Self.codexTables(text).contains { $0.path == Self.codexServerPath }
         case .cursor:
-            return (readJSON(configPath(agent))?["mcpServers"] as? [String: Any])?["stenografista"] != nil
+            return ((try? readJSON(configPath(agent)))?["mcpServers"] as? [String: Any])?["stenografista"] != nil
         }
     }
 
@@ -61,13 +61,16 @@ public struct AgentRegistrar {
 
     // MARK: - JSON configs (Claude Code, Cursor share the mcpServers shape)
 
-    private func readJSON(_ path: String) -> [String: Any]? {
-        guard let data = FileManager.default.contents(atPath: path) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    private func readJSON(_ path: String) throws -> [String: Any] {
+        guard FileManager.default.fileExists(atPath: path) else { return [:] }
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        if String(bytes: data, encoding: .utf8)?.allSatisfy(\.isWhitespace) == true { return [:] }
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+        return object
     }
 
     private func mutateJSONServers(at path: String, registered: Bool, entry: [String: Any]) throws {
-        var obj = readJSON(path) ?? [:]
+        var obj = try readJSON(path)
         var servers = obj["mcpServers"] as? [String: Any] ?? [:]
         if registered {
             servers["stenografista"] = entry
@@ -157,7 +160,8 @@ public struct AgentRegistrar {
 
     private func mutateCodexTOML(at path: String, registered: Bool, token: String) throws {
         let server = Self.codexServerPath
-        let tables = Self.codexTables((try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
+        let stored = FileManager.default.fileExists(atPath: path) ? try String(contentsOfFile: path, encoding: .utf8) : ""
+        let tables = Self.codexTables(stored)
         let kept = tables.filter { table in
             guard let tablePath = table.path, tablePath.starts(with: server) else { return true }
             return registered && tablePath.count > server.count && tablePath != server + ["http_headers"]
