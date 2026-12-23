@@ -21,23 +21,28 @@ final class MockPostRecordingPipeline: PostRecordingPipelining {
 
     // MARK: - Status
 
-    var status: PostRecordingPipeline.Status {
+    var status = statusOf()
+
+    static func statusOf(
+        _ path: String? = nil, isTranscribing: Bool = false, isSummarizing: Bool = false, isMerging: Bool = false,
+        waitingForMemory: Set<String> = [], failed: Set<String> = [], cancelled: Set<String> = []
+    ) -> PostRecordingPipeline.Status {
         PostRecordingPipeline.Status(
-            isTranscribing: false,
-            isSummarizing: false,
-            isMerging: false,
+            isTranscribing: isTranscribing,
+            isSummarizing: isSummarizing,
+            isMerging: isMerging,
             progressStatus: nil,
             transcriptionModelsReady: false,
             fileQueueCurrent: 0,
             fileQueueTotal: 0,
-            currentMergedPath: nil,
+            currentMergedPath: path,
             retryCountdownText: nil,
             memoryDeferredCount: 0,
-            memoryDeferredPaths: [],
-            failedPaths: [],
+            memoryDeferredPaths: waitingForMemory,
+            failedPaths: failed,
             queuedResummarizePaths: [],
             queuedRetranscribePaths: [],
-            cancelledPaths: [],
+            cancelledPaths: cancelled,
             summaryMemoryAvailable: true,
             transcriptionMemoryAvailable: true
         )

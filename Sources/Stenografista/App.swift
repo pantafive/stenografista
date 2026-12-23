@@ -41,6 +41,9 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var _consentTimeout: TimeInterval { _config.consentTimeoutSeconds }
     var _recordingConfirmed = false
     var _recordingsBeingSaved = 0
+    var _capturing: [String: RecordingItem.CaptureStage] = [:] {
+        didSet { NotificationCenter.default.post(name: Self.pipelineDidCompleteWorkNotification, object: nil) }
+    }
 
     public let errorReporter: ErrorReporting
     public let blacklist = AppBlacklist()
@@ -69,6 +72,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
         queue.sync { _state == .recording || _state == .stopping || _recordingsBeingSaved > 0 }
     }
     public var isCallActive: Bool { queue.sync { _state == .recording || _state == .stopping || _isMicActive } }
+    var capturing: [String: RecordingItem.CaptureStage] { queue.sync { _capturing } }
     public var isMonitoring: Bool { queue.sync { _isMonitoring } }
     public var recordingConfirmed: Bool { queue.sync { _recordingConfirmed } }
     public var consentTimeout: TimeInterval { _cachedConfig.consentTimeoutSeconds }

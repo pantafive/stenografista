@@ -424,6 +424,8 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             }
             cancelItem.isHidden = !cancellable
         }
+        menu.items.first { $0.action == #selector(contextDeleteRecording) }?.isEnabled =
+            hasItem && contextMenuItem()?.captureStage == nil
         if let retranscribeItem = menu.items.first(where: { $0.action == #selector(contextRetranscribe) }) {
             retranscribeItem.isEnabled = hasItem && (contextMenuItem()?.hasAudio ?? false)
         }
@@ -1014,14 +1016,13 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     }
 
     func refreshList() {
-        guard app != nil else { return }
+        guard let app else { return }
         let directory = cachedConfig.resolvedOutputDirectory
         let generation = UUID()
         scanGeneration = generation
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var items = RecordingItem.scanDirectoryFast(directory)
-            RecordingItem.enrichMetadata(items: &items, directoryPath: directory)
+            var items = RecordingItem.scanLibrary(directory, capturing: app.capturing)
             var bytes: (recordings: Int64, files: Int64) = (0, 0)
             for item in items where item.hasAudio {
                 let url = URL(fileURLWithPath: item.mergedPath)
@@ -1097,8 +1098,14 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             } else {
                 var refreshed = items[index]
                 refreshed.duration = refreshed.duration ?? selectedItem?.duration
+                let hasMovedOn = refreshed.captureStage != selectedItem?.captureStage
+                    || refreshed.hasAudio && selectedItem?.hasAudio == false
                 selectedItem = refreshed
                 if !isEditingTitle { updateDetailHeader(refreshed) }
+                if hasMovedOn {
+                    showPlayer(for: refreshed)
+                    loadContentForSelectedTab()
+                }
             }
         } else {
             tableView.deselectAll(nil)
@@ -1175,6 +1182,8 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             return
         }
         switch pipelineState(for: item) {
+        case .recording, .merging:
+            button.isHidden = true
         case .queuedTranscription, .transcribing, .queuedSummary, .summarizing, .waitingForMemory:
             processButtonUnSkips = false
             setProcessButtonTitle("Skip")
@@ -1258,14 +1267,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         if isEditingTitle { exitTitleEditMode() }
         updateDetailToolbar()
         updateDetailHeader(item)
-
-        if item.hasAudio {
-            audioPlayerView.loadFile(path: item.mergedPath)
-            audioPlayerView.isHidden = false
-        } else {
-            audioPlayerView.stop()
-            audioPlayerView.isHidden = true
-        }
+        showPlayer(for: item)
 
         if item.duration == nil, item.hasAudio {
             RecordingItem.loadDuration(for: item.mergedPath) { [weak self] dur in
@@ -1277,6 +1279,16 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         loadContentForSelectedTab()
         refreshSpeakerBar()
+    }
+
+    private func showPlayer(for item: RecordingItem) {
+        if item.hasAudio {
+            audioPlayerView.loadFile(path: item.mergedPath)
+            audioPlayerView.isHidden = false
+        } else {
+            audioPlayerView.stop()
+            audioPlayerView.isHidden = true
+        }
     }
 
     private static func formatDuration(_ seconds: TimeInterval) -> String {
@@ -1568,7 +1580,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     private func updateRebuildButton(for _: RecordingItem) { /* no-op */ }
 
     @objc private func deleteRecording() {
-        guard let item = selectedItem else { return }
+        guard let item = selectedItem, item.captureStage == nil else { return }
 
         audioPlayerView.stop()
         audioPlayerView.isHidden = true

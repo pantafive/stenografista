@@ -2,6 +2,8 @@ import AppKit
 
 final class RecordingCellView: NSTableCellView {
     enum PipelineState: Equatable {
+        case recording
+        case merging
         case queuedTranscription
         case transcribing
         case queuedSummary
@@ -13,7 +15,7 @@ final class RecordingCellView: NSTableCellView {
         case noSpeech
         case none
 
-        var isActive: Bool { self == .transcribing || self == .summarizing }
+        var isActive: Bool { self == .merging || self == .transcribing || self == .summarizing }
     }
 
     private let titleLabel = NSTextField(labelWithString: "")
@@ -71,7 +73,8 @@ final class RecordingCellView: NSTableCellView {
         statusLabel.textColor = state == .failed ? .controlAccentColor : .secondaryLabelColor
         progress.isHidden = !state.isActive
         progress.isAnimating = state.isActive
-        toolTip = (state == .failed || state == .noSpeech ? item.processingReason : nil) ?? Self.tooltip(for: state)
+        toolTip = (state == .failed || state == .noSpeech ? item.processingReason : nil)
+            ?? (state == .failed && !item.hasTranscript ? nil : Self.tooltip(for: state))
         setAccessibilityLabel([titleLabel.stringValue, subtitleLabel.stringValue, status].compactMap { $0 }.joined(separator: ", "))
     }
 
@@ -126,6 +129,8 @@ final class RecordingCellView: NSTableCellView {
 
     static func statusText(for state: PipelineState) -> String? {
         switch state {
+        case .recording: return "Recording\u{2026}"
+        case .merging: return "Merging audio\u{2026}"
         case .queuedTranscription: return "Waiting to transcribe"
         case .transcribing: return "Transcribing\u{2026}"
         case .queuedSummary: return "Waiting to summarize"
@@ -140,6 +145,7 @@ final class RecordingCellView: NSTableCellView {
 
     static func tooltip(for state: PipelineState) -> String? {
         switch state {
+        case .recording, .merging: return nil
         case .queuedTranscription: return "Queued for transcription"
         case .transcribing: return "Transcribing\u{2026}"
         case .queuedSummary: return "Queued for summary"

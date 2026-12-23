@@ -804,6 +804,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                     guard let self else { return }
                     self.queue.async {
                         self._isMerging = false
+                        self.onWorkComplete?()
                         self.failedPaths.removeValue(forKey: outputPath)
                         self.log("Watcher: re-merge complete: \(outputPath)")
                         let recording = self.isCallActive?() ?? false
