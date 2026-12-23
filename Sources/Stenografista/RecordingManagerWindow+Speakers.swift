@@ -653,12 +653,16 @@ extension RecordingManagerWindow {
         alert.window.initialFirstResponder = textField
 
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        let name = textField.stringValue.trimmingCharacters(in: .whitespaces)
-        app?.setHostName(name.isEmpty ? nil : name)
-        RecordingContentCache.invalidate()
-        loadContentForSelectedTab()
-        refreshSpeakerBar()
-        reloadPersons()
+        renameHost(to: textField.stringValue.trimmingCharacters(in: .whitespaces))
+    }
+
+    func renameHost(to name: String) {
+        app?.setHostName(name.isEmpty ? nil : name) { [weak self] in
+            RecordingContentCache.invalidate()
+            self?.loadContentForSelectedTab()
+            self?.refreshSpeakerBar()
+            self?.reloadPersons()
+        }
     }
 
     private func addAutoMatchItems(_ menu: NSMenu, pill: PillModel, mergedPath: String) {

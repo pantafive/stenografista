@@ -108,7 +108,7 @@ extension App {
         }
     }
 
-    public func setHostName(_ name: String?) {
+    func setHostName(_ name: String?, whenSaved: @escaping () -> Void) {
         queue.async { [weak self] in
             guard let self else { return }
             self._config.hostName = name
@@ -116,6 +116,7 @@ extension App {
             ConfigStore.save(self._config)
             self.pipeline?.setHostName(name)
             self.notifyStateChange()
+            DispatchQueue.main.async(execute: whenSaved)
         }
     }
 
