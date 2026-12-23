@@ -14,23 +14,25 @@ private struct FolderFactory: RecordingSessionFactory {
     func makeMicRecorder(config _: Config) -> MicRecording { MockMicRecorder() }
 }
 
+@MainActor
 private final class Library {
     let folder = NSTemporaryDirectory() + "row-life-\(UUID().uuidString)"
     let recording: String
     let earlier: String
     let factory: FolderFactory
-    let pipeline = MockPostRecordingPipeline()
+    let pipeline: MockPostRecordingPipeline
     let app: App
     let window: RecordingManagerWindow
 
-    init() throws {
+    init(realPipeline: PostRecordingPipeline? = nil) throws {
+        pipeline = MockPostRecordingPipeline()
         recording = folder + "/2026-12-23_19-17-23_merged.m4a"
         earlier = folder + "/2026-12-22_10-00-00_merged.m4a"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         factory = FolderFactory(recordingPrefix: folder + "/2026-12-23_19-17-23")
         app = App(
             config: Config(outputDirectory: folder), micMonitor: MockMicMonitor(), factory: factory,
-            pipeline: pipeline, errorReporter: MockErrorReporter()
+            pipeline: realPipeline ?? pipeline, errorReporter: MockErrorReporter()
         )
         window = RecordingManagerWindow(app: app)
         try Data().write(to: URL(fileURLWithPath: earlier))
@@ -64,7 +66,7 @@ private final class Library {
     }
 }
 
-@Suite("The row of a recording never leaves the list")
+@MainActor @Suite("The row of a recording never leaves the list")
 struct RecordingRowLifeTests {
     @Test func rowIsThereFromTheStartToTheFinishedSummary() throws {
         let library = try Library()
@@ -90,6 +92,30 @@ struct RecordingRowLifeTests {
         try library.write("_summary.md")
         library.pipeline.status = MockPostRecordingPipeline.statusOf()
         try library.expectRow(nil, playable: true)
+    }
+
+    @Test(arguments: [(4, 0), (2, .max), (1, 0)] as [(Int32, UInt64)])
+    func rowWaitsForMemoryOnAMacThatIsShortOfIt(pressure: Int32, availableBytes: UInt64) throws {
+        let pipeline = PostRecordingPipeline(
+            transcriber: Transcriber(pipeline: MockTranscriptionPipeline(recognizers: [MockSpeechRecognizer()])),
+            summarizer: nil, mlxEngine: nil, errorReporter: MockErrorReporter()
+        )
+        pipeline.memoryAdmission = {
+            MemoryPressureGuard.Admission(
+                pressure: MemoryPressureGuard.PressureLevel(rawValue: pressure), availableBytes: availableBytes, requiredBytes: $0
+            )
+        }
+        defer { pipeline.stop() }
+        let library = try Library(realPipeline: pipeline)
+        let session = library.start()
+        try library.write("_mic.wav", "_system.wav")
+        try library.expectRow("Recording\u{2026}", playable: false)
+        library.app.queue.sync { library.app.stopRecordingAsync() }
+        try library.expectRow("Merging audio\u{2026}", playable: false)
+        try library.write("_merged.m4a")
+        try library.finishMerge(of: session, saved: true)
+        #expect(pipeline.status.memoryDeferredPaths == [library.recording])
+        try library.expectRow("Waiting for memory", playable: true)
     }
 
     @Test func rowStaysWhenTheTwoSidesCannotBeJoined() throws {
