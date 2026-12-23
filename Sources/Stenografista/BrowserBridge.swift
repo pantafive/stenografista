@@ -105,8 +105,8 @@ public final class BrowserBridgeServer: @unchecked Sendable {
         peers[fd] = [:]
         lock.unlock()
         let reader = BrowserBridge.LineReader(fd: fd)
-        while let line = reader.next() {
-            guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { continue }
+        BrowserBridge.forEachMessage(from: reader.next) { line in
+            guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
             handle(message, fd: fd)
         }
         lock.lock()
