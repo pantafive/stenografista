@@ -154,10 +154,11 @@ extension RecordingManagerWindow: NSTableViewDelegate {
     }
 
     func pipelineState(for item: RecordingItem) -> RecordingCellView.PipelineState {
+        if let stage = item.captureStage { return stage == .recording ? .recording : .merging }
         let path = item.mergedPath
         let status = app?.pipeline?.cachedStatus
         if let status, status.currentMergedPath == path, status.isBusy {
-            return (status.isTranscribing || status.isMerging) ? .transcribing : .summarizing
+            return status.isMerging ? .merging : status.isTranscribing ? .transcribing : .summarizing
         }
         if let status, status.cancelledPaths.contains(path) {
             return .cancelled

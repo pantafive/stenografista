@@ -152,7 +152,7 @@ extension RecordingManagerWindow {
     }
 
     private static func audioState(item: RecordingItem, retentionDays: Int) -> String {
-        guard item.hasAudio else { return "Deleted" }
+        guard item.hasAudio || item.hasMic || item.hasSystem || item.captureStage != nil else { return "Deleted" }
         guard retentionDays > 0 else { return "Kept" }
         let age = Int(Date().timeIntervalSince(item.timestamp) / 86400)
         let left = max(1, retentionDays - age)

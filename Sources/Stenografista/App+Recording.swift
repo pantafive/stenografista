@@ -85,6 +85,9 @@ extension App {
                     Log.info("Failed to delete \(path): \(error)", tag: "App")
                 }
             }
+            self.queue.async {
+                if let micPath { self._capturing[PathUtils.mergedPath(fromMicPath: micPath)] = nil }
+            }
         }
     }
 
@@ -203,6 +206,7 @@ extension App {
                 )
             }
             try? RecordingMetadataStore.save(metadata, to: metaPath)
+            _capturing[mergedPath] = .recording
 
             callFamilies = autoStop
                 ? CallApps.families(
@@ -292,10 +296,13 @@ extension App {
 
         if let session = sessionToStop {
             _recordingsBeingSaved += 1
+            let capturedPath = micPath.map(PathUtils.mergedPath(fromMicPath:))
+            if let capturedPath { _capturing[capturedPath] = .merging }
             session.stop {
                 session.merge { [weak self] mergedPath in
                     guard let self else { return }
                     self.queue.async {
+                        if let capturedPath { self._capturing[capturedPath] = nil }
                         self._recordingsBeingSaved -= 1
                         guard let micPath, mergedPath != nil else { return }
                         self.pipeline?.transcribe(mergedPath: Transcriber.mergedPath(fromMicPath: micPath))

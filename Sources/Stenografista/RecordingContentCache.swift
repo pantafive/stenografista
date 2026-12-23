@@ -240,6 +240,8 @@ enum RecordingTabRenderer {
         queueReason: QueueReason, hasTranscript: Bool = false
     ) -> String? {
         switch state {
+        case .recording, .merging:
+            return RecordingCellView.statusText(for: state)
         case .queuedTranscription:
             switch queueReason {
             case .otherWork: return "Waiting to transcribe.\nStarts when the current task finishes."

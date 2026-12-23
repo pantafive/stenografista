@@ -2,6 +2,10 @@ import AVFoundation
 import Foundation
 
 public struct RecordingItem: Sendable {
+    public enum CaptureStage: Sendable {
+        case recording, merging
+    }
+
     public var timestamp: Date
     public let timestampString: String
     public let mergedPath: String
@@ -23,6 +27,7 @@ public struct RecordingItem: Sendable {
     public var processingTerminal: RecordingMetadata.ProcessingStatus.Terminal?
     public var processingReason: String?
     public var autoSummary = true
+    public var captureStage: CaptureStage?
 
     // MARK: - Derived paths
 
@@ -37,7 +42,13 @@ public struct RecordingItem: Sendable {
         return items
     }
 
-    public static func scanDirectoryFast(_ directoryPath: String) -> [Self] {
+    static func scanLibrary(_ directoryPath: String, capturing: [String: CaptureStage]) -> [Self] {
+        var items = scanDirectoryFast(directoryPath, capturing: capturing)
+        enrichMetadata(items: &items, directoryPath: directoryPath)
+        return items
+    }
+
+    public static func scanDirectoryFast(_ directoryPath: String, capturing: [String: CaptureStage]? = nil) -> [Self] {
         let fm = FileManager.default
         let url = URL(fileURLWithPath: directoryPath)
 
@@ -55,6 +66,13 @@ public struct RecordingItem: Sendable {
         formatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
 
         var prefixSet = Set<String>()
+        if let capturing {
+            let captured = capturing.keys.map { URL(fileURLWithPath: $0) }.filter { $0.deletingLastPathComponent().path == url.path }
+            prefixSet.formUnion(captured.map { PathUtils.timestampPrefix(fromMergedFilename: $0.lastPathComponent) })
+            for side in ["_mic.wav", "_system.wav"] {
+                prefixSet.formUnion(filenameSet.filter { $0.hasSuffix(side) }.map { String($0.dropLast(side.count)) })
+            }
+        }
 
         for name in filenameSet {
             if name.hasSuffix("_merged.m4a") {
@@ -75,7 +93,8 @@ public struct RecordingItem: Sendable {
 
             let timestamp = formatter.date(from: prefix) ?? Date(timeIntervalSince1970: 0)
 
-            let item = Self(
+            let captureStage = capturing?[mergedPath]
+            var item = Self(
                 timestamp: timestamp,
                 timestampString: prefix,
                 mergedPath: mergedPath,
@@ -83,7 +102,7 @@ public struct RecordingItem: Sendable {
                 hasSystem: filenameSet.contains("\(prefix)_system.wav"),
                 hasTranscript: filenameSet.contains("\(prefix)_transcript.srt"),
                 hasSummary: filenameSet.contains("\(prefix)_summary.md"),
-                hasAudio: filenameSet.contains("\(prefix)_merged.m4a"),
+                hasAudio: captureStage == nil && filenameSet.contains("\(prefix)_merged.m4a"),
                 duration: nil,
                 title: nil,
                 sourceAppName: nil,
@@ -92,6 +111,7 @@ public struct RecordingItem: Sendable {
                 processingTerminal: nil,
                 processingReason: nil
             )
+            item.captureStage = captureStage
             items.append(item)
         }
 
