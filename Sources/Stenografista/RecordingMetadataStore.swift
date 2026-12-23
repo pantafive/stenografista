@@ -4,9 +4,16 @@ public enum RecordingMetadataStore {
     private static let lock = NSLock()
 
     public static func load(from path: String) -> RecordingMetadata? {
-        guard let data = FileManager.default.contents(atPath: path),
-              let text = String(data: data, encoding: .utf8) else { return nil }
-        return RecordingMetadata.parse(yaml: text)
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return RecordingMetadata.parse(yaml: String(data: data, encoding: .utf8) ?? wholeLines(data))
+    }
+
+    private static func wholeLines(_ data: Data) -> String {
+        let headingWithoutName = ":"
+        return data.split(separator: UInt8(ascii: "\n")).map { line in
+            let isInsideASection = line.first == UInt8(ascii: " ")
+            return String(data: line, encoding: .utf8) ?? (isInsideASection ? "" : headingWithoutName)
+        }.joined(separator: "\n")
     }
 
     static func loadOrCreate(at path: String) -> RecordingMetadata {
@@ -33,8 +40,14 @@ public enum RecordingMetadataStore {
     }
 
     public static func save(_ metadata: RecordingMetadata, to path: String) throws {
+        if isUnreadable(path) { UnreadableFile.setAside(path) }
         let yaml = metadata.toYAML()
         try yaml.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    private static func isUnreadable(_ path: String) -> Bool {
+        let text = try? String(contentsOfFile: path, encoding: .utf8)
+        return FileManager.default.fileExists(atPath: path) && text.flatMap(RecordingMetadata.parse(yaml:)) == nil
     }
 
     static func saveSourceDate(_ date: Date, source: RecordingMetadata.DateSource, at path: String) throws {
