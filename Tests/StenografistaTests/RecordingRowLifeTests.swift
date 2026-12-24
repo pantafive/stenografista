@@ -37,7 +37,7 @@ private final class Library {
         )
         window = RecordingManagerWindow(app: app)
         try Data().write(to: URL(fileURLWithPath: earlier))
-        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -86_400)], ofItemAtPath: earlier)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSince1970: 1_782_000_000)], ofItemAtPath: earlier)
     }
 
     deinit { try? FileManager.default.removeItem(atPath: folder) }
