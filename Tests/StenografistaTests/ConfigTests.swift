@@ -10,7 +10,7 @@ private func clearConfigDefaults() {
         "sttModel", "sttEngine", "sttLanguage",
         "summaryPrompt", "summaryCustomPrompt", "summaryModel", "summaryLanguage",
         "summaryQuality", "preventSleepWhileProcessing", "preciseWordTiming", "summaryEnabled",
-        "sttModelMigrationNotice", "sttModelMigrationNotified", "autoCleanAudioDays"
+        "sttModelMigrationNotice", "sttModelMigrationNotified", "autoCleanAudioDays", "hostName"
     ] {
         d.removeObject(forKey: key)
     }
@@ -95,6 +95,14 @@ private func clearConfigDefaults() {
 
 // MARK: - Persistence Tests (serialized — shared UserDefaults)
 
+private extension RecordingManagerWindow {
+    @MainActor func shows(_ words: String) async throws -> Bool {
+        let deadline = Date().addingTimeInterval(10)
+        while !contentTextView.string.contains(words), Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        return contentTextView.string.contains(words)
+    }
+}
+
 @Suite(.serialized)
 struct ConfigPersistenceTests {
     init() { clearConfigDefaults() }
@@ -118,6 +126,34 @@ struct ConfigPersistenceTests {
         #expect(loaded.sttLanguage == "de")
         #expect(loaded.preventSleepWhileProcessing == false)
         #expect(loaded.autoCleanAudioDays == 90)
+    }
+
+    @MainActor
+    @Test(.timeLimit(.minutes(1))) func bug_libraryShowsTheNewOwnNameEvenIfTheAppIsBusy() async throws {
+        defer { clearConfigDefaults() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let recording = folder.appendingPathComponent("2026-12-23_10-00-00_merged.m4a").path
+        try Data().write(to: URL(fileURLWithPath: recording))
+        try "1\n00:00:00,000 --> 00:00:02,000\n[You] Good morning\n"
+            .write(toFile: PathUtils.transcriptPath(for: recording), atomically: true, encoding: .utf8)
+        var metadata = RecordingMetadata()
+        metadata.speakers = ["You": RecordingMetadata.SpeakerMeta()]
+        try RecordingMetadataStore.save(metadata, to: PathUtils.metaPath(for: recording))
+        let app = App(config: Config(outputDirectory: folder.path), micMonitor: MockMicMonitor(), factory: MockRecordingFactory())
+        let library = RecordingManagerWindow(app: app)
+        library.buildWindow(tab: .recordings, present: false)
+        defer { library.window?.close() }
+        library.segmentedControl.selectedSegment = 1
+        library.loadContentForSelectedTab()
+        #expect(try await library.shows("Good morning"))
+
+        app.queue.suspend()
+        library.renameHost(to: "Alice")
+        app.queue.resume()
+
+        #expect(try await library.shows("Alice"))
     }
 
     @Test func savedGigaAMv3ChoiceMovesToMultilingualOnLargeMacs() throws {

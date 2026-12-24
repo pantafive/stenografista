@@ -364,11 +364,7 @@ extension RecordingManagerWindow {
             guard let self, response == .alertFirstButtonReturn else { return }
             let name = field.stringValue.trimmingCharacters(in: .whitespaces)
             if entry.isHost {
-                self.app?.setHostName(name.isEmpty ? nil : name)
-                RecordingContentCache.invalidate()
-                self.loadContentForSelectedTab()
-                self.refreshSpeakerBar()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.reloadPersons() }
+                self.renameHost(to: name)
             } else if !name.isEmpty, name != entry.label, let registry = self.app?.pipeline?.speakerRegistry {
                 let oldName = self.displayName(entry)
                 self.changeReversibly { change in
