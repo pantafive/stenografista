@@ -79,6 +79,14 @@ public struct ReversibleChange: Codable, Sendable {
         }
     }
 
+    mutating func deleteRecording(_ mergedPath: String, pipeline: PostRecordingPipelining?) {
+        RecordingFiles.delete(mergedPath) {
+            RecordingMetadataStore.clearSummaryAttempts(at: PathUtils.metaPath(for: mergedPath))
+            moveToTrash($0)
+        }
+        pipeline?.forgetRecording(mergedPath: mergedPath)
+    }
+
     public static func record(registry: SpeakerRegistering?, _ work: (inout Self) -> Void) -> Self {
         var change = Self()
         let personsBefore = people(registry)
@@ -121,7 +129,7 @@ public struct ReversibleChange: Codable, Sendable {
 
     // Each part is restored only while it still looks as this change left it, so a late undo never overwrites later edits.
     public func revert(registry: SpeakerRegistering?) -> [String] {
-        var unrestored = restoreTrashed()
+        var unrestored = RecordingFiles.lock.withLock(restoreTrashed)
         for person in persons {
             guard registry?.speaker(byId: person.id) == person.after else {
                 unrestored.append("person " + (person.before?.label ?? person.after?.label ?? person.id.uuidString))

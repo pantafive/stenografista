@@ -93,19 +93,20 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private var _memoryPollTimer: DispatchSourceTimer?
     var memoryAdmission: (UInt64) -> MemoryPressureGuard.Admission = MemoryPressureGuard.admission(requiredBytes:)
     var makeRetranscriber: (Config, HostVoiceprintManager?) -> Transcriber = PostRecordingPipeline.makeTranscriber(config:hostVoiceprint:)
+    var saveResummarizeQueue: ([PendingResummarize]) -> Void = ResummarizeQueueStore.save
     private static let memoryPollInterval: TimeInterval = 30
 
     /// Add/replace a queued re-summarize request and persist it. Must be called on `queue`.
     private func enqueueResummarize(_ request: PendingResummarize) {
         _pendingResummarize.removeAll { $0.mergedPath == request.mergedPath }
         _pendingResummarize.append(request)
-        ResummarizeQueueStore.save(_pendingResummarize)
+        saveResummarizeQueue(_pendingResummarize)
     }
 
     private func removePendingResummarize(mergedPath: String) {
         let before = _pendingResummarize.count
         _pendingResummarize.removeAll { $0.mergedPath == mergedPath }
-        if _pendingResummarize.count != before { ResummarizeQueueStore.save(_pendingResummarize) }
+        if _pendingResummarize.count != before { saveResummarizeQueue(_pendingResummarize) }
     }
 
     private var failedPaths: [String: Date] = [:]
@@ -316,7 +317,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private func deferIfInsufficientMemoryForSummary(mergedPath: String, label: String) -> Bool {
         let model = summarizer?.readSummaryModel() ?? Config.defaultSummaryModel
         let needed = MemoryPressureGuard.summarizationMinimumBytes(forModel: model)
-        let admission = MemoryPressureGuard.admission(requiredBytes: needed)
+        let admission = memoryAdmission(needed)
         guard !admission.admitted else { return false }
         let reason = admission.shortfall
         Log.throttled("Deferring \(label) for \(mergedPath) — \(reason) for \(model) " +
@@ -513,6 +514,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
     private func updateProcessing(_ mergedPath: String,
                                   _ mutate: (inout RecordingMetadata.ProcessingStatus) -> Void) {
+        RecordingFiles.lock.lock()
+        defer { RecordingFiles.lock.unlock() }
         let mp = PathUtils.metaPath(for: mergedPath)
         var meta = RecordingMetadataStore.loadOrCreate(at: mp)
         var status = meta.processing ?? RecordingMetadata.ProcessingStatus()
@@ -522,6 +525,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     }
 
     private func parkIfCrashLooping(_ mergedPath: String, model: String) -> Int? {
+        RecordingFiles.lock.lock()
+        defer { RecordingFiles.lock.unlock() }
         let mp = PathUtils.metaPath(for: mergedPath)
         var meta = RecordingMetadataStore.loadOrCreate(at: mp)
         var status = meta.processing ?? RecordingMetadata.ProcessingStatus()
@@ -975,6 +980,20 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
     }
 
+    public func forgetRecording(mergedPath: String) {
+        queue.async {
+            self.removePendingResummarize(mergedPath: mergedPath)
+            self._pendingRetranscribe.removeValue(forKey: mergedPath)
+            self._memoryDeferredPaths.removeValue(forKey: mergedPath)
+            self.failedPaths.removeValue(forKey: mergedPath)
+            if self._currentMergedPath == mergedPath {
+                if self._isTranscribing { (self._activeRetranscriber ?? self.transcriber)?.cancel() }
+                self._activeSummarizer?.cancel()
+            }
+            self.notifyStatusChange()
+        }
+    }
+
     public func processRecording(mergedPath: String) {
         queue.async {
             self.clearCancelled(mergedPath: mergedPath)
@@ -1018,7 +1037,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
         freeMemoryBeforeSummaryPhase()
         let neededBytes = MemoryPressureGuard.summarizationMinimumBytes(forModel: settings.model)
-        let admission = MemoryPressureGuard.admission(requiredBytes: neededBytes)
+        let admission = memoryAdmission(neededBytes)
         guard admission.admitted else {
             let reason = admission.shortfall
             Log.throttled("Resummarize deferred for \(mergedPath) — \(reason) for \(settings.model) " +
@@ -1095,7 +1114,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         } catch {
             log("Re-summarize: failed to parse SRT \(srtPath): \(error)")
             removePendingResummarize(mergedPath: mergedPath)
-            onError?("Re-summarize Failed", "Could not read the transcript for this recording.")
+            if !RecordingFiles.isDeleted(mergedPath) { onError?("Re-summarize Failed", "Could not read the transcript for this recording.") }
             drainNextPendingResummarize()
         }
     }
@@ -1293,7 +1312,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         _isTranscribing = false
         _progressStatus = nil
         _transcriptionModelsReady = transcriber?.modelsReady ?? false
-        switch result {
+        switch RecordingFiles.isDeleted(mergedPath) ? .failure(CancellationError()) : result {
         case .success(let transcript):
             failedPaths.removeValue(forKey: mergedPath)
             clearCancelled(mergedPath: mergedPath)

@@ -289,6 +289,26 @@ private func structuredTool(
     #expect(meta?.title == "Agent Title")
 }
 
+@Test func mcpSetSummaryWritesNothingWhenTheRecordingIsDeletedMeanwhile() async throws {
+    let dir = try makeRecordingFixture()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let (server, app) = makeServer(dir: dir)
+    let pipeline = MockPostRecordingPipeline()
+    app.pipeline = pipeline
+    var deletion = ReversibleChange()
+    pipeline.whileReadingStatus = {
+        deletion.deleteRecording("\(dir)/2026-08-01_10-00-00_merged.m4a", pipeline: nil)
+    }
+
+    let (reply, isError) = await callTool(server, name: "set_summary", args: ["id": "2026-08-01_10-00-00", "content": "# Late summary"])
+    let files = try FileManager.default.contentsOfDirectory(atPath: dir)
+    _ = deletion.revert(registry: nil)
+
+    #expect(isError)
+    #expect(reply == "Unknown recording id: 2026-08-01_10-00-00")
+    #expect(files.isEmpty)
+}
+
 @Test func mcpSetSummaryRefreshesTheStoredSummaryLanguage() async throws {
     let dir = try makeRecordingFixture()
     defer { try? FileManager.default.removeItem(atPath: dir) }

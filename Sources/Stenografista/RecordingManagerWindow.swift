@@ -425,7 +425,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             cancelItem.isHidden = !cancellable
         }
         menu.items.first { $0.action == #selector(contextDeleteRecording) }?.isEnabled =
-            hasItem && contextMenuItem()?.captureStage == nil
+            contextMenuItem().map(canDelete) ?? false
         if let retranscribeItem = menu.items.first(where: { $0.action == #selector(contextRetranscribe) }) {
             retranscribeItem.isEnabled = hasItem && (contextMenuItem()?.hasAudio ?? false)
         }
@@ -1583,8 +1583,12 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     private func updateRebuildButton(for _: RecordingItem) { /* no-op */ }
 
+    private func canDelete(_ item: RecordingItem) -> Bool {
+        ![.recording, .merging].contains(pipelineState(for: item))
+    }
+
     @objc private func deleteRecording() {
-        guard let item = selectedItem, item.captureStage == nil else { return }
+        guard let item = selectedItem, canDelete(item) else { return }
 
         audioPlayerView.stop()
         audioPlayerView.isHidden = true
@@ -1598,21 +1602,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         guard alert.runModal() == .alertFirstButtonReturn else { return }
 
         let mergedPath = item.mergedPath
-        let fm = FileManager.default
-
-        let mergedURL = URL(fileURLWithPath: mergedPath)
-        let prefix = PathUtils.timestampPrefix(fromMergedFilename: mergedURL.lastPathComponent)
-        let dirURL = mergedURL.deletingLastPathComponent()
-
-        var filesToTrash: [String] = []
-        if let contents = try? fm.contentsOfDirectory(at: dirURL, includingPropertiesForKeys: nil) {
-            for fileURL in contents where fileURL.lastPathComponent.hasPrefix(prefix) {
-                filesToTrash.append(fileURL.path)
-            }
-        } else {
-            filesToTrash.append(mergedPath)
-        }
-
+        let pipeline = app?.pipeline
         let title = item.title ?? item.importedFilename ?? "the recording"
         changeReversibly(then: { [weak self] in
             guard let self else { return }
@@ -1620,7 +1610,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             self.selectionByTab = self.selectionByTab.filter { $0.value != mergedPath }
             self.applyFilter()
         }, { change in
-            change.moveToTrash(filesToTrash)
+            change.deleteRecording(mergedPath, pipeline: pipeline)
             change.actionName = "Delete Recording"
             change.title = "Moved \u{201C}\(title)\u{201D} to the Trash."
         })

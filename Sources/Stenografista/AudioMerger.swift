@@ -70,7 +70,7 @@ public final class AudioMerger {
         )
 
         if let date {
-            try RecordingMetadataStore.saveSourceDate(date, source: .file, at: PathUtils.metaPath(for: outputPath))
+            try? RecordingMetadataStore.saveSourceDate(date, source: .file, at: PathUtils.metaPath(for: outputPath))
         }
         log("Wrote multi-track M4A: \(outputPath)")
     }

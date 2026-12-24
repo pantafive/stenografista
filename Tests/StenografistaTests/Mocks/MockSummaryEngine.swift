@@ -31,6 +31,7 @@ final class MockSummaryEngine: SummaryEngine, @unchecked Sendable {
     var lastRepetitionPenalty: Float?
 
     var stubbedTruncated = false
+    var whileRunning: (() -> Void)?
 
     var callHistory: [(system: String, user: String, transcript: String)] = []
 
@@ -42,6 +43,7 @@ final class MockSummaryEngine: SummaryEngine, @unchecked Sendable {
     func summarize(transcript: String, systemPrompt: String, userPrompt: String, maxTokens: Int) async throws -> String {
         if maxTokens > 0 { lastMaxTokens = maxTokens }
         summarizeCallCount += 1
+        whileRunning?()
         lastTranscript = transcript
         lastSystemPrompt = systemPrompt
         lastUserPrompt = userPrompt

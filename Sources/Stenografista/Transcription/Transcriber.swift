@@ -276,6 +276,7 @@ public final class Transcriber: @unchecked Sendable {
             m4aPath: mergedPath, trackExtractor: trackExtractor, sttSampleRate: sttSampleRate,
             onProgress: progressCallback
         )
+        try Task.checkCancellation()
 
         RecordingMetadataStore.setMicEchoSegmentsDropped(
             pipelineResult.micEchoSegmentsDropped, at: PathUtils.metaPath(for: mergedPath)
@@ -414,7 +415,7 @@ public final class Transcriber: @unchecked Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             let data = try encoder.encode(entries)
-            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            try RecordingFiles.write(to: path) { try data.write(to: URL(fileURLWithPath: path), options: .atomic) }
         } catch {
             Log.info("Failed to write reconstruction debug log: \(error)", tag: "Transcriber")
         }
@@ -425,7 +426,7 @@ public final class Transcriber: @unchecked Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         do {
             let data = try encoder.encode(report)
-            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            try RecordingFiles.write(to: path) { try data.write(to: URL(fileURLWithPath: path), options: .atomic) }
         } catch {
             Log.info("Failed to write attribution debug log: \(error)", tag: "Transcriber")
         }
@@ -442,7 +443,7 @@ public final class Transcriber: @unchecked Sendable {
             srt += "[\(segment.speaker)] \(srtText)\n"
             srt += "\n"
         }
-        try srt.write(toFile: path, atomically: true, encoding: .utf8)
+        try RecordingFiles.write(to: path) { try srt.write(toFile: path, atomically: true, encoding: .utf8) }
     }
 
     private static func srtTime(_ seconds: Double) -> String {

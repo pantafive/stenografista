@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RecordingMetadataStore {
-    private static let lock = NSLock()
+    private static let lock = RecordingFiles.lock
 
     public static func load(from path: String) -> RecordingMetadata? {
         guard let data = FileManager.default.contents(atPath: path) else { return nil }
@@ -40,9 +40,11 @@ public enum RecordingMetadataStore {
     }
 
     public static func save(_ metadata: RecordingMetadata, to path: String) throws {
-        if isUnreadable(path) { UnreadableFile.setAside(path) }
-        let yaml = metadata.toYAML()
-        try yaml.write(toFile: path, atomically: true, encoding: .utf8)
+        try RecordingFiles.write(to: path) {
+            if isUnreadable(path) { UnreadableFile.setAside(path) }
+            let yaml = metadata.toYAML()
+            try yaml.write(toFile: path, atomically: true, encoding: .utf8)
+        }
     }
 
     private static func isUnreadable(_ path: String) -> Bool {
@@ -96,6 +98,14 @@ public enum RecordingMetadataStore {
         defer { lock.unlock() }
         var meta = loadOrCreate(at: path)
         meta.pipelineCancelled = cancelled
+        try? save(meta, to: path)
+    }
+
+    static func clearSummaryAttempts(at path: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var meta = load(from: path), meta.processing != nil else { return }
+        meta.processing?.summaryAttempts = 0
         try? save(meta, to: path)
     }
 
