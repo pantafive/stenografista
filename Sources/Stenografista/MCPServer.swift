@@ -676,7 +676,7 @@ public final class MCPServer: @unchecked Sendable {
             ]
             entry["title"] = meta?.title
             entry["date_source"] = item.dateSource?.rawValue
-            entry["source_app"] = meta?.sourceApp?.name
+            entry["source_app"] = meta?.sourceApp?.displayName
             entry["stt_model"] = meta?.stt?.model
             return entry
         }

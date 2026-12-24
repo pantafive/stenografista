@@ -9,6 +9,12 @@ public struct RecordingMetadata: Sendable {
             self.bundleID = bundleID
             self.name = name
         }
+
+        var displayName: String? {
+            guard ["", bundleID, TapScope.family(of: bundleID)].contains(name) else { return name }
+            let appName = AudioProcessQuery.appName(bundleID: bundleID)
+            return appName.isEmpty ? nil : appName
+        }
     }
 
     public struct STTSettings: Sendable {

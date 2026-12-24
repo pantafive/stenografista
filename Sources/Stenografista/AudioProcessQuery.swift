@@ -6,7 +6,15 @@ public enum AudioProcessQuery {
 
     static func appName(bundleID: String) -> String {
         let family = TapScope.family(of: bundleID)
-        return NSRunningApplication.runningApplications(withBundleIdentifier: family).first?.localizedName ?? family
+        let parts = family.split(separator: ".")
+        let parents = stride(from: parts.count - 1, to: 2, by: -1).map { parts.prefix($0).joined(separator: ".") }
+        for id in [family] + parents {
+            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { continue }
+            let name = FileManager.default.displayName(atPath: app.path)
+            return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
+        }
+        let lastPart = parts.last ?? ""
+        return lastPart.prefix(1).uppercased() + lastPart.dropFirst()
     }
 
     static func excludingMicMonitors(_ apps: [TriggeringApp]) -> [TriggeringApp] {
@@ -38,7 +46,7 @@ public enum AudioProcessQuery {
             guard pid > 0 else { continue }
 
             if let runningApp = NSRunningApplication(processIdentifier: pid) {
-                let name = runningApp.localizedName ?? runningApp.bundleIdentifier ?? "PID \(pid)"
+                let name = runningApp.localizedName ?? runningApp.bundleIdentifier.map(appName(bundleID:)) ?? "PID \(pid)"
                 let bundleID = runningApp.bundleIdentifier ?? "pid.\(pid)"
 
                 let systemBundlePrefixes = ["com.apple.controlcenter", "com.apple.dock",
