@@ -2,6 +2,30 @@ import AppKit
 @testable import Stenografista
 import Testing
 
+private final class ScriptedMouse: NSApplication {
+    private static var events: [NSEvent] = []
+    private static var current: NSEvent?
+
+    override var currentEvent: NSEvent? { Self.current }
+
+    override func nextEvent(
+        matching _: NSEvent.EventTypeMask, until _: Date?, inMode _: RunLoop.Mode, dequeue _: Bool
+    ) -> NSEvent? {
+        guard !Self.events.isEmpty else { return nil }
+        Self.current = Self.events.removeFirst()
+        return Self.current
+    }
+
+    static func play(_ script: [NSEvent], during action: () -> Void) {
+        let application = NSApplication.shared
+        events = script
+        let ownClass = object_setClass(application, ScriptedMouse.self)
+        action()
+        if let ownClass { object_setClass(application, ownClass) }
+        current = nil
+    }
+}
+
 @MainActor
 @Suite("The borders between the columns stay where they were dragged", .serialized)
 struct ColumnDividerTests {
@@ -49,13 +73,7 @@ struct ColumnDividerTests {
         let press = try event(.leftMouseDown, start)
         let moves = try (1...5).map { try event(.leftMouseDragged, start + distance * CGFloat($0) / 5) }
         let release = try event(.leftMouseUp, start + distance)
-        var finished = false
-        RunLoop.main.perform { [split] in
-            for event in moves + [release] { NSApplication.shared.postEvent(event, atStart: false) }
-            split.mouseDown(with: press)
-            finished = true
-        }
-        while !finished { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 1)) }
+        ScriptedMouse.play(moves + [release]) { split.mouseDown(with: press) }
     }
 
     @Test(arguments: [(1200, 400), (1500, 536), (1800, 536)] as [(CGFloat, CGFloat)])
