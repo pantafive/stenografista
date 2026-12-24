@@ -333,7 +333,7 @@ extension RecordingManagerWindow {
             }
         }
         if let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: path)),
-           let bundleID = meta.sourceApp?.bundleID,
+           let bundleID = meta.sourceApp.map({ TapScope.family(of: $0.bundleID) }),
            let browser = BrowserExtensionOffer.hintBrowser(sourceBundleID: bundleID, speakersFromCall: meta.speakersFromCall) {
             if let last = stack.arrangedSubviews.last { stack.setCustomSpacing(14, after: last) }
             addSidebarRow(makeExtensionHintRow(browserBundleID: bundleID, browser: browser), to: stack)

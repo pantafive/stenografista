@@ -26,6 +26,7 @@ public struct AppState {
     public var notice: AppNotice?
     public var isRecordingUntilStopped = false
     public var endedCall: EndedCall?
+    public var extensionHint: BrowserExtensionOffer.CallHint?
 }
 
 /// A one-time message shown in the app until dismissed, so it is seen when system notifications are off.
