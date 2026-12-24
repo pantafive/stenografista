@@ -154,9 +154,14 @@ extension RecordingManagerWindow: NSTableViewDelegate {
     }
 
     func pipelineState(for item: RecordingItem) -> RecordingCellView.PipelineState {
+        pipelineState(for: item, status: app?.pipeline?.cachedStatus)
+    }
+
+    private func pipelineState(
+        for item: RecordingItem, status: PostRecordingPipeline.Status?
+    ) -> RecordingCellView.PipelineState {
         if let stage = item.captureStage { return stage == .recording ? .recording : .merging }
         let path = item.mergedPath
-        let status = app?.pipeline?.cachedStatus
         if let status, status.currentMergedPath == path, status.isBusy {
             return status.isMerging ? .merging : status.isTranscribing ? .transcribing : .summarizing
         }
@@ -188,12 +193,11 @@ extension RecordingManagerWindow: NSTableViewDelegate {
         return (status?.transcriptionMemoryAvailable ?? true) ? .queuedTranscription : .waitingForMemory
     }
 
-    func pendingMessage(for item: RecordingItem, tab: Int) -> String? {
+    func pendingMessage(for item: RecordingItem, tab: Int, status: PostRecordingPipeline.Status?) -> String? {
         let outputPath = tab == 1 ? item.transcriptPath : item.summaryPath
         guard !FileManager.default.fileExists(atPath: outputPath) else { return nil }
-        let state = pipelineState(for: item)
+        let state = pipelineState(for: item, status: status)
         if state == .queuedTranscription, app?.config.transcriptionEnabled == false { return nil }
-        let status = app?.pipeline?.cachedStatus
         let reason: RecordingTabRenderer.QueueReason
         if app?.isCallActive == true {
             reason = .call

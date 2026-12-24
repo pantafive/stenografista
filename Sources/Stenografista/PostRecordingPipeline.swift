@@ -66,9 +66,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private var _transcriptionModelsReady = false
     private var _fileQueueCurrent: Int = 0
     private var _fileQueueTotal: Int = 0
-    private var _currentMergedPath: String? {
-        didSet { cachedCurrentMergedPath = _currentMergedPath }
-    }
+    private var _currentMergedPath: String?
     var _retryCountdownText: String?
 
     private var _pendingSummaryRetryPaths: [String] = []
@@ -165,7 +163,10 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         queue.sync { _isTranscribing || _isSummarizing || _isMerging }
     }
 
-    public private(set) var cachedStatus: Status = Status(
+    public var cachedStatus: Status { statusSnapshotLock.withLock { _statusSnapshot } }
+
+    private let statusSnapshotLock = NSLock()
+    private var _statusSnapshot = Status(
         isTranscribing: false, isSummarizing: false, isMerging: false,
         progressStatus: nil, transcriptionModelsReady: false,
         fileQueueCurrent: 0, fileQueueTotal: 0, currentMergedPath: nil,
@@ -174,8 +175,6 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         cancelledPaths: [],
         summaryMemoryAvailable: true, transcriptionMemoryAvailable: true
     )
-
-    public private(set) var cachedCurrentMergedPath: String?
 
     private var _isNotifyingStatusChange = false
 
@@ -188,7 +187,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         defer { _isNotifyingStatusChange = false }
         releaseModelsIfIdle()
         let mem = currentMemoryAdmission()
-        cachedStatus = Status(
+        let snapshot = Status(
             isTranscribing: _isTranscribing,
             isSummarizing: _isSummarizing,
             isMerging: _isMerging,
@@ -207,6 +206,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             summaryMemoryAvailable: mem.summary,
             transcriptionMemoryAvailable: mem.transcription
         )
+        statusSnapshotLock.withLock { _statusSnapshot = snapshot }
         onStatusChange?()
     }
 
