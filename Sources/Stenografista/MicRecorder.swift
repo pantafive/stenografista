@@ -8,9 +8,11 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
 
     private let config: Config
     private let isAllowed: () -> Bool
-    private let control = DispatchQueue(label: "com.pantafive.stenografista.mic")
+    var makeEngine: () -> MicEngine = { AVAudioEngine() }
+    var defaultInput: () -> AudioDeviceID? = MicRecorder.defaultInputDevice
+    let control = DispatchQueue(label: "com.pantafive.stenografista.mic")
 
-    private var engine: AVAudioEngine?
+    private var engine: MicEngine?
     private var isRunning = false
     private var generation = 0
     private var outputRate: Double?
@@ -64,6 +66,7 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
             restartPending = false
             startedAt = Date()
             withTapState { $0 = TapState() }
+            defer { if !isRunning { detach() } }
             try attach()
             isRunning = true
             observeRoute()
@@ -100,10 +103,22 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
     // MARK: - Engine
 
     private func attach() throws {
-        let device = Self.defaultInputDevice()
-        let engine = AVAudioEngine()
-        let input = engine.inputNode
-        let hwFormat = input.outputFormat(forBus: 0)
+        do {
+            try attach(to: nil)
+        } catch {
+            guard let device = defaultInput() else { throw error }
+            log("Default input route failed (\(error.localizedDescription)) — opening \(Self.deviceName(device) ?? "?") directly")
+            detach()
+            try attach(to: device)
+        }
+    }
+
+    private func attach(to pinnedDevice: AudioDeviceID?) throws {
+        let device = pinnedDevice ?? defaultInput()
+        let engine = makeEngine()
+        self.engine = engine
+        if let pinnedDevice { try engine.bindInput(to: pinnedDevice) }
+        let hwFormat = engine.hardwareFormat
         guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
             throw MicRecorderError.noInputFormat
         }
@@ -121,21 +136,14 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         }
         let info = AudioSampleInfo(sampleRate: Int(rate), channels: config.channels)
 
-        input.installTap(onBus: 0, bufferSize: 4096, format: tapFormat) { [weak self] buffer, _ in
+        try engine.startCapture(tapFormat) { [weak self] buffer in
             guard let self else { return }
             self.bufferArrived(buffer)
             let data = pipeline.process(buffer)
             guard !data.isEmpty else { return }
             self.delegate?.audioCaptureDidReceiveSamples(data, source: .microphone, info: info)
         }
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            input.removeTap(onBus: 0)
-            throw error
-        }
-        self.engine = engine
+        guard engine.hardwareFormat.sampleRate == tapFormat.sampleRate else { throw MicRecorderError.noInputFormat }
         outputRate = rate
         attachedAt = Date()
         boundDevice = device
@@ -144,9 +152,9 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
 
     private func detach() {
         guard let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        engine.stopCapture()
         self.engine = nil
+        control.asyncAfter(deadline: .now() + MicRouteGuard.settleDeadline) { withExtendedLifetime(engine) { /* no-op */ } }
     }
 
     /// Tap thread. Closes an open restart gap with the first buffer of the new engine.
@@ -175,9 +183,9 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil
         ) { [weak self] note in
-            let source = note.object as AnyObject?
+            let source = (note.object as AnyObject?).map(ObjectIdentifier.init)
             self?.control.async {
-                guard let self, let engine = self.engine, source === engine else { return }
+                guard let self, let engine = self.engine, source == ObjectIdentifier(engine) else { return }
                 self.handleConfigChange()
             }
         }
@@ -237,11 +245,11 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         checkDefaultInput()
     }
 
-    private func checkDefaultInput() {
-        guard isRunning, !restartPending, let target = Self.defaultInputDevice(), target != boundDevice else { return }
+    func checkDefaultInput() {
+        guard isRunning, !restartPending, let target = defaultInput(), target != boundDevice else { return }
         schedule(after: MicRouteGuard.routeSettle) { [weak self] in
             guard let self, !self.restartPending,
-                  Self.defaultInputDevice() == target, target != self.boundDevice else { return }
+                  self.defaultInput() == target, target != self.boundDevice else { return }
             self.log("Default input moved to \(Self.deviceName(target) ?? "?") — following it")
             self.restartPending = true
             self.performRestart(reason: .defaultInputChanged)
@@ -345,6 +353,36 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr,
               let name else { return nil }
         return name.takeRetainedValue() as String
+    }
+}
+
+// MARK: - Engine boundary
+
+protocol MicEngine: AnyObject {
+    var isRunning: Bool { get }
+    var hardwareFormat: AVAudioFormat { get }
+    func bindInput(to device: AudioDeviceID) throws
+    func startCapture(_ format: AVAudioFormat, _ onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws
+    func stopCapture()
+}
+
+extension AVAudioEngine: MicEngine {
+    var hardwareFormat: AVAudioFormat { inputNode.auAudioUnit.inputBusses[1].format }
+
+    func bindInput(to device: AudioDeviceID) throws {
+        try inputNode.auAudioUnit.setDeviceID(device)
+    }
+
+    func startCapture(_ format: AVAudioFormat, _ onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        try inputNode.auAudioUnit.outputBusses[1].setFormat(format)
+        inputNode.installTap(onBus: 0, bufferSize: 4096, format: nil) { buffer, _ in onBuffer(buffer) }
+        prepare()
+        try start()
+    }
+
+    func stopCapture() {
+        stop()
+        inputNode.removeTap(onBus: 0)
     }
 }
 
