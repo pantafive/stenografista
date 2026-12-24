@@ -24,14 +24,15 @@ private final class Library {
     let app: App
     let window: RecordingManagerWindow
 
-    init(realPipeline: PostRecordingPipeline? = nil) throws {
+    init(realPipeline: PostRecordingPipeline? = nil, transcriptionEnabled: Bool = true) throws {
         pipeline = MockPostRecordingPipeline()
         recording = folder + "/2026-12-23_19-17-23_merged.m4a"
         earlier = folder + "/2026-12-22_10-00-00_merged.m4a"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         factory = FolderFactory(recordingPrefix: folder + "/2026-12-23_19-17-23")
         app = App(
-            config: Config(outputDirectory: folder), micMonitor: MockMicMonitor(), factory: factory,
+            config: Config(outputDirectory: folder, transcriptionEnabled: transcriptionEnabled),
+            micMonitor: MockMicMonitor(), factory: factory,
             pipeline: realPipeline ?? pipeline, errorReporter: MockErrorReporter()
         )
         window = RecordingManagerWindow(app: app)
@@ -129,6 +130,29 @@ struct RecordingRowLifeTests {
         try library.expectRow("Merging audio\u{2026}", playable: false)
         library.pipeline.status = MockPostRecordingPipeline.statusOf(failed: [library.recording])
         try library.expectRow("Failed", playable: false)
+    }
+
+    @Test func rowShowsTheMergeWhileTheAppQuits() throws {
+        let library = try Library()
+        let session = library.start()
+        try library.write("_mic.wav", "_system.wav")
+        library.app.queue.sync { library.app._isMonitoring = true }
+        library.app.stop(waitForTranscription: false)
+        #expect(!library.app.isMonitoring)
+        try library.expectRow("Merging audio\u{2026}", playable: false)
+        try library.write("_merged.m4a")
+        try library.expectRow("Merging audio\u{2026}", playable: false)
+        try library.finishMerge(of: session, saved: true)
+        try library.expectRow("Waiting to transcribe", playable: true)
+        #expect(library.pipeline.transcribedPaths == [library.recording])
+    }
+
+    @Test func rowWaitsForNothingWhenTranscriptionIsOff() throws {
+        let library = try Library(transcriptionEnabled: false)
+        try library.write("_merged.m4a")
+        try library.expectRow(nil, playable: true)
+        library.pipeline.status = MockPostRecordingPipeline.statusOf(library.recording, isTranscribing: true)
+        try library.expectRow("Transcribing\u{2026}", playable: true)
     }
 
     @Test(arguments: [["_merged.m4a"], ["_merged.m4a", "_transcript.srt"]])
