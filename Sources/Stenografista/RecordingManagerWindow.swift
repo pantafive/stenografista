@@ -1432,7 +1432,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
                     RecordingContentCache.set(content, forKey: cacheKey)
                 }
                 guard let self,
-                      self.selectedItem?.mergedPath == mergedPath
+                      self.selectedItem?.mergedPath == mergedPath, self.detailTab == tab
                 else { return }
                 self.setContent(content, key: cacheKey)
             }
