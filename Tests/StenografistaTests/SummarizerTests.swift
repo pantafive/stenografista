@@ -290,6 +290,27 @@ improvements to the notification system were proposed to reduce alert fatigue am
     try? FileManager.default.removeItem(atPath: PathUtils.summaryDebugPath(for: mergedPath))
 }
 
+private func requestsToSummarize(_ sentence: String, times: Int) async throws -> Int {
+    let engine = MockSummaryEngine()
+    engine.stubbedSummary = "双方约定明天下午三点在二楼开会。"
+    let segments = (0..<times).map {
+        TranscriptSegment(speaker: "You", startTime: Double($0), endTime: Double($0 + 1), text: sentence, words: [])
+    }
+    let result = TranscriptionResult(segments: segments, speakers: ["You"], duration: Double(times))
+    _ = try await SummaryPipeline(engine: engine).summarize(result: result, onProgress: nil)
+    return engine.summarizeCallCount
+}
+
+@Test(.timeLimit(.minutes(1)), arguments: [
+    "明天下午三点的会议照常开，不过地点改到二楼的小会议室了。",
+    "明日の三時の会議は予定どおりです。場所は二階の会議室に変わりました。",
+    "พรุ่งนี้บ่ายสามโมงยังประชุมเหมือนเดิม แต่เปลี่ยนไปใช้ห้องประชุมเล็กชั้นสอง"
+])
+func summarizesLanguagesWrittenWithoutSpaces(sentence: String) async throws {
+    #expect(try await requestsToSummarize(sentence, times: 1) == 1)
+    #expect(try await requestsToSummarize(sentence, times: 600) > 2)
+}
+
 // MARK: - Deduplication Tests
 
 @Test func deduplicateRemovesConsecutiveDuplicateLines() {

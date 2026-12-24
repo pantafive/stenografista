@@ -90,7 +90,7 @@ public final class SummaryPipeline: @unchecked Sendable {
             throw SummarizerError.emptyTranscript
         }
 
-        let wordCount = transcript.split(separator: " ").count
+        let wordCount = Self.wordCount(transcript)
         let lengthPolicy = SummaryLengthPolicy.forTranscript(wordCount: wordCount)
 
         if lengthPolicy.skipSummary {
@@ -221,7 +221,9 @@ public final class SummaryPipeline: @unchecked Sendable {
     }
 
     private static func wordCount(_ text: String) -> Int {
-        text.split(whereSeparator: \.isWhitespace).count
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = text
+        return tokenizer.tokens(for: text.startIndex..<text.endIndex).count
     }
 
     // MARK: - Map-reduce
@@ -283,7 +285,7 @@ public final class SummaryPipeline: @unchecked Sendable {
         var currentWords = 0
 
         for segment in segments {
-            let segmentWords = segment.text.split(separator: " ").count
+            let segmentWords = Self.wordCount(segment.text)
             if currentWords + segmentWords > chunkWordSize, !current.isEmpty {
                 chunks.append(current)
                 current = []
@@ -305,7 +307,7 @@ public final class SummaryPipeline: @unchecked Sendable {
     public static func validateOutput(_ output: String) -> String? {
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if trimmed.count < 20 {
+        if trimmed.count < 20, wordCount(trimmed) < 5 {
             return "output too short (\(trimmed.count) chars)"
         }
 
