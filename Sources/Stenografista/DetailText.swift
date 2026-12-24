@@ -311,7 +311,14 @@ enum DetailText {
     }
 }
 
-final class DetailTextView: NSTextView {
+class ColumnTextView: NSTextView {
+    override func resize(withOldSuperviewSize _: NSSize) {
+        guard let superview else { return }
+        setFrameSize(NSSize(width: superview.bounds.width, height: frame.height))
+    }
+}
+
+final class DetailTextView: ColumnTextView {
     var maxTextWidth = DetailText.proseWidth {
         didSet { updateContainer() }
     }
@@ -327,11 +334,6 @@ final class DetailTextView: NSTextView {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         updateContainer()
-    }
-
-    override func resize(withOldSuperviewSize _: NSSize) {
-        guard let superview else { return }
-        setFrameSize(NSSize(width: superview.bounds.width, height: frame.height))
     }
 
     func updateContainer() {
