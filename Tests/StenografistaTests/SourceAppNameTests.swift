@@ -54,4 +54,18 @@ struct SourceAppNameTests {
         #expect(AudioProcessQuery.appName(bundleID: "com.apple.finder.helper") == "Finder")
         #expect(AudioProcessQuery.appName(bundleID: "com.example.removed.helper") == "Removed")
     }
+
+    @Test(arguments: ["com.apple.finder.modulehost", "com.apple.finder.audio.service", "com.apple.finder.audio.helper.gpu"])
+    func partOfAnAppIsNamedAfterTheApp(bundleID: String) {
+        #expect(AudioProcessQuery.appName(bundleID: bundleID) == "Finder")
+    }
+
+    @Test(arguments: [("com.apple.removed", "Removed"), ("com.example.meetings.modulehost", "Modulehost"), ("example.notes", "Notes")])
+    func appThatIsNotInstalledIsNamedAfterItsId(bundleID: String, name: String) {
+        #expect(AudioProcessQuery.appName(bundleID: bundleID) == name)
+    }
+
+    @Test func nameIsTheOneFinderShowsWithoutTheExtension() {
+        #expect(AudioProcessQuery.appName(bundleID: "com.apple.VoiceMemos") == "Voice Memos")
+    }
 }

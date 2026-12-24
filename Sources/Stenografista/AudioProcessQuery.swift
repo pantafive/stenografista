@@ -6,10 +6,14 @@ public enum AudioProcessQuery {
 
     static func appName(bundleID: String) -> String {
         let family = TapScope.family(of: bundleID)
-        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: family) {
-            return app.deletingPathExtension().lastPathComponent
+        let parts = family.split(separator: ".")
+        let parents = stride(from: parts.count - 1, to: 2, by: -1).map { parts.prefix($0).joined(separator: ".") }
+        for id in [family] + parents {
+            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { continue }
+            let name = FileManager.default.displayName(atPath: app.path)
+            return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
         }
-        let lastPart = family.split(separator: ".").last ?? ""
+        let lastPart = parts.last ?? ""
         return lastPart.prefix(1).uppercased() + lastPart.dropFirst()
     }
 
