@@ -110,6 +110,7 @@ public protocol PostRecordingPipelining: AnyObject {
     func resummarize(mergedPath: String, srtPath: String, settings: RecordingMetadata.SummarySettings, globalConfig: Config)
     func retranscribe(mergedPath: String, settings: RecordingMetadata.STTSettings, globalConfig: Config)
     func cancelProcessing(mergedPath: String)
+    func forgetRecording(mergedPath: String)
     func processRecording(mergedPath: String)
     func queueRebuild(mergedPath: String)
     func triggerScan()

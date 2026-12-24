@@ -6,6 +6,7 @@ final class MockTranscriptionPipeline: TranscriptionPipeline, @unchecked Sendabl
 
     var stubbedResult: PipelineResult = PipelineResult(labeledWords: [], speakers: [], duration: 0)
     var shouldThrow = false
+    var whileRunning: (() -> Void)?
     var runCallCount = 0
 
     init(recognizers: [SpeechRecognizer] = [], diarizer: SpeakerDiarizer? = nil) {
@@ -22,6 +23,7 @@ final class MockTranscriptionPipeline: TranscriptionPipeline, @unchecked Sendabl
     ) async throws -> PipelineResult {
         // swiftlint:enable async_without_await
         runCallCount += 1
+        whileRunning?()
         if shouldThrow { throw MockTranscriptionError.transcribeFailed }
         return stubbedResult
     }

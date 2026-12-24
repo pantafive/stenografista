@@ -85,7 +85,7 @@ public final class CallTimelineStore: @unchecked Sendable {
         self.target = target
         do {
             let data = try JSONSerialization.data(withJSONObject: ["protocol": 1, "calls": target.calls], options: [.sortedKeys])
-            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            try RecordingFiles.write(to: path) { try data.write(to: URL(fileURLWithPath: path), options: .atomic) }
         } catch {
             Log.info("Call timeline write failed: \(error)", tag: "CallIdentity")
         }

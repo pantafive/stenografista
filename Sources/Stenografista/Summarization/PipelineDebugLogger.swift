@@ -46,7 +46,7 @@ public final class PipelineDebugLogger: @unchecked Sendable {
 
     public func write(to path: String) throws {
         let content = header + "\n" + sections.joined(separator: "\n")
-        try content.write(toFile: path, atomically: true, encoding: .utf8)
+        try RecordingFiles.write(to: path) { try content.write(toFile: path, atomically: true, encoding: .utf8) }
     }
 
     public var hasContent: Bool { !sections.isEmpty }

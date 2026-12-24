@@ -9,6 +9,7 @@ final class MockPostRecordingPipeline: PostRecordingPipelining {
     var transcribeCallCount = 0
     var transcribedPaths: [String] = []
     var triggerScanCallCount = 0
+    var whileReadingStatus: (() -> Void)?
 
     // MARK: - Callbacks
 
@@ -51,7 +52,8 @@ final class MockPostRecordingPipeline: PostRecordingPipelining {
     var speakerRegistry: SpeakerRegistering?
     var isBusy: Bool { false }
     var cachedStatus: PostRecordingPipeline.Status {
-        status
+        whileReadingStatus?()
+        return status
     }
 
     // MARK: - Lifecycle
@@ -75,6 +77,7 @@ final class MockPostRecordingPipeline: PostRecordingPipelining {
     }
 
     func cancelProcessing(mergedPath _: String) { /* no-op */ }
+    func forgetRecording(mergedPath _: String) { /* no-op */ }
     func processRecording(mergedPath _: String) { /* no-op */ }
     func queueRebuild(mergedPath _: String) { /* no-op */ }
     func triggerScan() { triggerScanCallCount += 1 }

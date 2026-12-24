@@ -320,6 +320,7 @@ public final class Summarizer: @unchecked Sendable {
             retryLevel: memoryRetryLevel
         )
         let finalSummary = try await pipeline.summarize(result: result, onProgress: onProgress)
+        try Task.checkCancellation()
 
         if readSaveSummaryDebug(), debugLogger.hasContent {
             let debugPath = PathUtils.summaryDebugPath(for: mergedPath)
@@ -332,7 +333,7 @@ public final class Summarizer: @unchecked Sendable {
         }
 
         let summaryPath = Self.summaryPath(for: mergedPath)
-        try finalSummary.write(toFile: summaryPath, atomically: true, encoding: .utf8)
+        try RecordingFiles.write(to: summaryPath) { try finalSummary.write(toFile: summaryPath, atomically: true, encoding: .utf8) }
         log("Wrote summary: \(summaryPath)")
 
         if let language = pipeline.resolvedLanguage {

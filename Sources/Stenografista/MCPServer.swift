@@ -800,12 +800,16 @@ public final class MCPServer: @unchecked Sendable {
                 + "`HH:MM:SS,mmm --> HH:MM:SS,mmm`, at least one present", true)
         }
 
-        if FileManager.default.fileExists(atPath: targetPath) {
-            try? FileManager.default.removeItem(atPath: targetPath + ".bak")
-            try? FileManager.default.copyItem(atPath: targetPath, toPath: targetPath + ".bak")
-        }
         do {
-            try content.write(toFile: targetPath, atomically: true, encoding: .utf8)
+            try RecordingFiles.write(to: targetPath) {
+                if FileManager.default.fileExists(atPath: targetPath) {
+                    try? FileManager.default.removeItem(atPath: targetPath + ".bak")
+                    try? FileManager.default.copyItem(atPath: targetPath, toPath: targetPath + ".bak")
+                }
+                try content.write(toFile: targetPath, atomically: true, encoding: .utf8)
+            }
+        } catch is CancellationError {
+            return ("Unknown recording id: \(id)", true)
         } catch {
             return ("Failed to write file: \(error.localizedDescription)", true)
         }
