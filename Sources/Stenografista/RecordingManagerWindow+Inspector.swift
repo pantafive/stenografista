@@ -102,8 +102,8 @@ extension RecordingManagerWindow {
         var rows: [InfoRow] = []
         if item.isImported {
             rows.append(InfoRow(label: "File", value: item.importedFilename ?? "\u{2014}", tooltip: item.importedPath))
-        } else if let source = metadata?.sourceApp {
-            rows.append(InfoRow(label: "App", value: source.name, tooltip: source.bundleID))
+        } else if let source = metadata?.sourceApp, let name = source.displayName {
+            rows.append(InfoRow(label: "App", value: name, tooltip: source.bundleID))
         }
         let date = DateFormatter()
         date.setLocalizedDateFormatFromTemplate("dMMMyyyyjjmm")

@@ -130,7 +130,7 @@ public struct RecordingItem: Sendable {
             items[i].dateSource = sourceDate.source
             if let meta = metadata {
                 items[i].title = meta.title
-                items[i].sourceAppName = meta.sourceApp?.name
+                items[i].sourceAppName = meta.sourceApp?.displayName
                 items[i].sourceAppBundleID = meta.sourceApp?.bundleID
                 items[i].processingTerminal = meta.processing?.terminal
                 items[i].processingReason = meta.processing?.lastReason
