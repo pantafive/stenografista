@@ -51,7 +51,7 @@ final class AboutViewController: NSObject {
         scrollView.borderType = .bezelBorder
         scrollView.drawsBackground = true
 
-        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let textView = ColumnTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         textView.isEditable = false
         textView.isSelectable = true
         textView.isRichText = true
