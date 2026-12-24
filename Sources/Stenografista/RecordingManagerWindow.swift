@@ -523,7 +523,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     // MARK: - Build UI
 
     private func buildSplitViewController() -> NSSplitViewController {
-        let split = NSSplitViewController()
+        let split = LibrarySplitViewController()
         let splitView = LibrarySplitView()
         splitView.isVertical = true
         splitView.dividerStyle = .thin
@@ -547,6 +547,10 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         ) { [weak self] _ in self?.updateStatusLayout() }
         let detailItem = NSSplitViewItem(viewController: detailVC)
         detailItem.minimumThickness = 380
+        let detailWidth = detailVC.view.widthAnchor.constraint(greaterThanOrEqualToConstant: 600)
+        detailWidth.priority = NSLayoutConstraint.Priority(490)
+        detailWidth.isActive = true
+        split.widthUntilDragged = detailWidth
 
         let inspectorVC = NSViewController()
         inspectorVC.view = buildInspectorPanel()
