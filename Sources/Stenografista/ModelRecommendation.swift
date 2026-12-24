@@ -25,7 +25,7 @@ struct ModelRecommendation: Equatable {
                         pressure: MemoryPressureGuard.pressureLevel())
         }
 
-        private static func ownFootprint() -> UInt64 {
+        static func ownFootprint() -> UInt64 {
             var info = task_vm_info_data_t()
             var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
             let result = withUnsafeMutablePointer(to: &info) {

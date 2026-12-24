@@ -168,6 +168,33 @@ private func importFile(_ url: URL, into directory: String) async -> MediaImport
     #expect(leftovers.isEmpty)
 }
 
+@Test(.timeLimit(.minutes(1))) func importingABigFileDoesNotKeepItInMemory() async throws {
+    let dir = try tempDir()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let source = dir.appendingPathComponent("source.wav")
+    try writeSineWAV(to: source, seconds: 0.2)
+    let size = 256 << 20
+    let handle = try FileHandle(forWritingTo: source)
+    // Extends the file without using disk space
+    try handle.truncate(atOffset: UInt64(size))
+    try handle.close()
+
+    let (outcome, growth) = await withCheckedContinuation { continuation in
+        DispatchQueue.global(qos: .utility).async {
+            let before = ModelRecommendation.Memory.ownFootprint()
+            let outcome = MediaImportCoordinator.importOne(source, into: dir.path)
+            // Measured before the queue releases what the import left behind
+            let after = ModelRecommendation.Memory.ownFootprint()
+            continuation.resume(returning: (outcome, Int(after) - Int(before)))
+        }
+    }
+    guard case .imported = outcome else {
+        Issue.record("expected an import, got \(outcome)")
+        return
+    }
+    #expect(growth < size / 2, "the import still holds \(growth >> 20) MB")
+}
+
 @Test(.timeLimit(.minutes(1))) func aFileWithoutAudioIsRefused() async throws {
     let dir = try tempDir()
     defer { try? FileManager.default.removeItem(at: dir) }
