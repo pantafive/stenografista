@@ -140,38 +140,6 @@ public final class DiagnosticReporter: @unchecked Sendable {
         return report
     }
 
-    public func writeTapWatchdogEvent(
-        event: String,
-        consecutiveZeroBuffers: Int,
-        cooldown: TimeInterval,
-        processesPlaying: Bool,
-        recoveryResult: String? = nil
-    ) {
-        queue.async { [self] in
-            let now = Date()
-            let filename = Self.reportFilename(date: now, type: "tap_watchdog")
-            let path = URL(fileURLWithPath: reportsDirectory).appendingPathComponent(filename).path
-
-            var report = "=== TAP WATCHDOG EVENT ===\n"
-            report += "Timestamp: \(Self.contentFormatter.string(from: now))\n"
-            report += "Event: \(event)\n"
-            report += "\n"
-            report += "--- Detection ---\n"
-            report += "Consecutive zero buffers: \(consecutiveZeroBuffers)\n"
-            report += "Current cooldown: \(String(format: "%.0f", cooldown))s\n"
-            report += "Processes playing audio: \(processesPlaying)\n"
-            if let result = recoveryResult {
-                report += "Recovery result: \(result)\n"
-            }
-            report += "\n"
-            report += formatSystemContext(appState: nil)
-
-            writeReport(report, to: path)
-            updateLatestSymlink(to: filename)
-            Log.info("Tap watchdog report written: \(filename)", tag: "Diagnostics")
-        }
-    }
-
     public func cleanOldReports(olderThanDays days: Int = 30) {
         queue.async { [self] in
             let fm = FileManager.default
