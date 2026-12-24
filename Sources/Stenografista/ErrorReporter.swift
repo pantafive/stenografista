@@ -54,6 +54,7 @@ public final class ErrorReporter: ErrorReporting, @unchecked Sendable {
 
     private var notifiedKinds: Set<AppErrorKind> = []
 
+    private let snapshotLock = NSLock()
     private var _activeErrorsSnapshot: [AppError] = []
 
     public var onChange: (() -> Void)?
@@ -61,16 +62,17 @@ public final class ErrorReporter: ErrorReporting, @unchecked Sendable {
     public var notificationsEnabled: Bool = true
 
     public var activeErrors: [AppError] {
-        _activeErrorsSnapshot
+        snapshotLock.withLock { _activeErrorsSnapshot }
     }
 
     public var errorCount: Int {
-        _activeErrorsSnapshot.count
+        activeErrors.count
     }
 
     /// Rebuild snapshot after every mutation. Must be called on queue.
     private func refreshSnapshot() {
-        _activeErrorsSnapshot = errors.values.sorted { $0.timestamp > $1.timestamp }
+        let snapshot = errors.values.sorted { $0.timestamp > $1.timestamp }
+        snapshotLock.withLock { _activeErrorsSnapshot = snapshot }
     }
 
     public init() { /* no-op */ }

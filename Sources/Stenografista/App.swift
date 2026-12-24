@@ -11,7 +11,13 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     // MARK: - Properties (internal — shared across extension files; must be accessed on `queue`)
 
     var _config: Config
-    var _cachedConfig: Config
+    private let publishedLock = NSLock()
+    private var publishedConfig: Config
+    private var publishedPipeline: PostRecordingPipelining?
+    var _cachedConfig: Config {
+        get { publishedLock.withLock { publishedConfig } }
+        set { publishedLock.withLock { publishedConfig = newValue } }
+    }
     var micMonitor: MicMonitoring
     var audioCapture: AudioCapture?
     var micRecorder: MicRecording?
@@ -32,7 +38,10 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     var pendingTriggeringApp: TriggeringApp?
     var callFamilies: [String] = []
     var _extensionCallHint: BrowserExtensionOffer.CallHint?
-    var pipeline: PostRecordingPipelining?
+    var pipeline: PostRecordingPipelining? {
+        get { publishedLock.withLock { publishedPipeline } }
+        set { publishedLock.withLock { publishedPipeline = newValue } }
+    }
     var suppressRecording = false
     public var autoUpdater: AutoUpdater?
     var mcpServer: MCPServer?
@@ -120,12 +129,12 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
         queue: DispatchQueue? = nil
     ) {
         self._config = config
-        self._cachedConfig = config
+        self.publishedConfig = config
         self.micMonitor = micMonitor
         self.factory = factory
         self.queue = queue ?? DispatchQueue(label: "com.pantafive.stenografista.app")
         self.errorReporter = errorReporter ?? ErrorReporter()
-        self.pipeline = pipeline
+        self.publishedPipeline = pipeline
         self.micMonitor.delegate = self
 
         wirePipelineCallbacks(self.pipeline)
@@ -145,6 +154,7 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
     /// Must be called on the internal `queue`.
     func buildStateSnapshot() -> AppState {
         let pipelineStatus = pipeline?.cachedStatus
+        let errors = errorReporter.activeErrors
         return AppState(
             state: _state,
             isMonitoring: _isMonitoring,
@@ -157,8 +167,8 @@ public final class App: MicMonitorDelegate, @unchecked Sendable {
             transcriptionModelsReady: pipelineStatus?.transcriptionModelsReady ?? false,
             fileQueueCurrent: pipelineStatus?.fileQueueCurrent ?? 0,
             fileQueueTotal: pipelineStatus?.fileQueueTotal ?? 0,
-            errors: errorReporter.activeErrors,
-            errorCount: errorReporter.errorCount,
+            errors: errors,
+            errorCount: errors.count,
             config: _config,
             retryCountdownText: pipelineStatus?.retryCountdownText,
             memoryDeferredCount: pipelineStatus?.memoryDeferredCount ?? 0,

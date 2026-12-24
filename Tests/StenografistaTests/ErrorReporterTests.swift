@@ -1,4 +1,5 @@
 import Foundation
+import os
 @testable import Stenografista
 import Testing
 
@@ -144,6 +145,26 @@ struct ErrorReporterTests {
         try await Task.sleep(nanoseconds: 100_000_000)
         _ = reporter.activeErrors
         _ = reporter.errorCount
+    }
+
+    @Test(.timeLimit(.minutes(1))) func otherThreadsSeeAnActiveErrorOnceWhileTheListChanges() async throws {
+        let reporter = makeReporter()
+        reporter.report(.microphoneMissing, message: "Check the microphone.")
+        while reporter.errorCount == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+        let wrongReads = OSAllocatedUnfairLock(initialState: 0)
+
+        for _ in 0..<1_500 {
+            reporter.report(.recordingNotSaved, message: "The disk may be full.")
+            reporter.resolve(.recordingNotSaved)
+        }
+        DispatchQueue.concurrentPerform(iterations: 2) { _ in
+            for _ in 0..<300_000 where !(1...2).contains(reporter.activeErrors.count) {
+                wrongReads.withLock { $0 += 1 }
+            }
+        }
+
+        #expect(wrongReads.withLock { $0 } == 0)
+        #expect(reporter.activeErrors.filter { $0.kind == .microphoneMissing }.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func resolveNonExistentDoesNotFireOnChange() async throws {
