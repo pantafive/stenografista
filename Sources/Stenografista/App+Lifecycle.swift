@@ -118,12 +118,14 @@ extension App {
         }
 
         if let session = sessionToStop, let micPath {
+            let capturedPath = PathUtils.mergedPath(fromMicPath: micPath)
+            _capturing[capturedPath] = .merging
             session.stop {
                 session.merge { [weak self] mergedPath in
-                    if let self, mergedPath != nil {
-                        let mp = Transcriber.mergedPath(fromMicPath: micPath)
+                    if let self {
                         self.queue.async {
-                            self.pipeline?.transcribe(mergedPath: mp)
+                            self._capturing[capturedPath] = nil
+                            if mergedPath != nil { self.pipeline?.transcribe(mergedPath: capturedPath) }
                         }
                     }
                     finalize()

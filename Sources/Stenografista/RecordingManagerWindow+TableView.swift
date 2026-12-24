@@ -190,6 +190,7 @@ extension RecordingManagerWindow: NSTableViewDelegate {
         if item.hasTranscript {
             return (status?.summaryMemoryAvailable ?? true) ? .queuedSummary : .waitingForMemory
         }
+        guard app?.config.transcriptionEnabled != false else { return .none }
         return (status?.transcriptionMemoryAvailable ?? true) ? .queuedTranscription : .waitingForMemory
     }
 
@@ -197,7 +198,6 @@ extension RecordingManagerWindow: NSTableViewDelegate {
         let outputPath = tab == 1 ? item.transcriptPath : item.summaryPath
         guard !FileManager.default.fileExists(atPath: outputPath) else { return nil }
         let state = pipelineState(for: item, status: status)
-        if state == .queuedTranscription, app?.config.transcriptionEnabled == false { return nil }
         let reason: RecordingTabRenderer.QueueReason
         if app?.isCallActive == true {
             reason = .call
