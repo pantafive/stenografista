@@ -335,7 +335,7 @@ final class PersonDetailView: NSView {
         let guide = NSLayoutGuide()
         addLayoutGuide(guide)
         let width = guide.widthAnchor.constraint(equalToConstant: 520)
-        width.priority = NSLayoutConstraint.Priority(490)
+        width.priority = NSLayoutConstraint.Priority(255)
         NSLayoutConstraint.activate([
             guide.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 40),
             guide.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -40),
