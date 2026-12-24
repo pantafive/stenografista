@@ -329,6 +329,11 @@ final class DetailTextView: NSTextView {
         updateContainer()
     }
 
+    override func resize(withOldSuperviewSize _: NSSize) {
+        guard let superview else { return }
+        setFrameSize(NSSize(width: superview.bounds.width, height: frame.height))
+    }
+
     func updateContainer() {
         let inset: CGFloat = 36
         textContainer?.containerSize = NSSize(width: min(max(100, bounds.width - inset * 2), maxTextWidth),
