@@ -100,6 +100,11 @@ struct WordSpacingTests {
         #expect(transcript(words) == ["See you - later.また明日。"])
     }
 
+    @Test("Every language written without spaces is joined", arguments: ["zh", "yue", "ja", "th", "lo", "my"])
+    func languagesWithoutSpaces(language: String) {
+        #expect(transcript(recognized(language, ["a", "b"])) == ["ab"])
+    }
+
     @Test("Languages written with spaces do not change", arguments: ["ko", "en", "ru", "vi", nil] as [String?])
     func spacedLanguages(language: String?) {
         let words = recognized(language, [" 내일", " 회의", "는", " 3", "시"], ["70", " %", "well", "-known"])
@@ -120,9 +125,16 @@ struct WordSpacingTests {
         let aligned = ["明", "x", "の"].enumerated().map { index, text in
             AlignedWord(text: text, startTime: Float(index), endTime: Float(index) + 0.5)
         }
-        let result = ForcedAligner().matchByText(original: words, aligned: aligned, audioOffset: 0)
-        #expect(result.map(\.attachment) == [nil, .always, .always])
-        #expect(result.map(\.startTime) != words.map(\.startTime))
+        for align in [ForcedAligner().matchByText, ForcedAligner().mapAlignedToOriginal] {
+            let result = align(words, aligned, 0)
+            #expect(result.map(\.attachment) == [nil, .always, .always])
+            #expect(result.map(\.startTime) != words.map(\.startTime))
+        }
+        let split = [("の", 1), ("明", 0), ("日", 0)].map { AlignedWord(text: $0, startTime: $1, endTime: $1) }
+        let corrected = ForcedAligner().matchByText(
+            original: [word("の", 0, 0.1, attached: true), word("明日", 0.1, 0.2, attached: true)], aligned: split, audioOffset: 0
+        )
+        #expect(corrected.map(\.attachment) == [.always, .always])
     }
 
     @Test("A phrase interrupted by the other speaker is put together without a space")
@@ -157,9 +169,29 @@ struct WordSpacingTests {
             SRTParser.parse(string: "1\n00:00:00,000 --> 00:00:05,000\n[You] \(text)\n").segments.first?.text
         }
         #expect(read("いいですか?\n了解しました。\nZoomで") == "いいですか?了解しました。Zoomで")
+        #expect(read("本当？\nZoomで") == "本当？Zoomで")
         #expect(read("ได้ครับ\nคืนนี้") == "ได้ครับ คืนนี้")
         #expect(read("좋아요.\n내일 봐요.") == "좋아요. 내일 봐요.")
         #expect(read("Is it fine?\nGot it… \nYes.") == "Is it fine? Got it… Yes.")
+    }
+
+    @Test("A paragraph that begins with a Thai vowel or tone mark is written like every other", arguments: [
+        ("ชั้น 2\n\n่วยเอาข้อมูลมา", "ชั้น 2\n่วยเอาข้อมูลมา"), ("ได้ครับ\n\nคืนนี้", "ได้ครับ\nคืนนี้"),
+        ("Да.\n\nЁлка", "Да.\nЁлка"), ("Is it fine?\n\nYes.", "Is it fine?\nYes.")
+    ])
+    func paragraphIsWritten(text: String, lines: String) throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".srt").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let segment = TranscriptSegment(speaker: "S1", startTime: 0, endTime: 5, text: text, words: [])
+        try Transcriber.writeSRT(TranscriptionResult(segments: [segment], speakers: ["S1"], duration: 5), to: path)
+        let file = try String(contentsOfFile: path, encoding: .utf8)
+        #expect(Array(file.utf8) == Array("1\n00:00:00,000 --> 00:00:05,000\n[S1] \(lines)\n\n".utf8))
+    }
+
+    @Test("A paragraph that an earlier version cut off before a Thai vowel or tone mark is read")
+    func paragraphOfEarlierVersion() {
+        let file = "1\n00:00:00,000 --> 00:00:05,000\n[S1] ชั้น 2\n\n่วยเอาข้อมูลมา\n\n2\n00:00:06,000 --> 00:00:07,000\n[You] ครับ\n\n"
+        #expect(SRTParser.parse(string: file).segments.map(\.text) == ["ชั้น 2 ่วยเอาข้อมูลมา", "ครับ"])
     }
 
     @Test("Words saved by an earlier version can still be read")

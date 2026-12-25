@@ -207,7 +207,7 @@ public final class ForcedAligner: @unchecked Sendable {
         return mapAlignedToOriginal(original: words, aligned: aligned, audioOffset: audioOffset)
     }
 
-    private func mapAlignedToOriginal(
+    func mapAlignedToOriginal(
         original: [TranscriptionWord],
         aligned: [AlignedWord],
         audioOffset: Double

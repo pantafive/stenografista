@@ -439,7 +439,7 @@ public final class Transcriber: @unchecked Sendable {
     static func writeSRT(_ result: TranscriptionResult, to path: String) throws {
         var srt = ""
         for (index, segment) in result.segments.enumerated() {
-            let srtText = segment.text.replacingOccurrences(of: "\n\n", with: "\n")
+            let srtText = segment.text.replacingOccurrences(of: "\n\n", with: "\n", options: .literal)
             srt += "\(index + 1)\n"
             srt += "\(srtTime(segment.startTime)) --> \(srtTime(segment.endTime))\n"
             srt += "[\(segment.speaker)] \(srtText)\n"

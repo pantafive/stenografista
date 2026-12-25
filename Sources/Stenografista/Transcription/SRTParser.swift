@@ -38,6 +38,7 @@ public enum SRTParser {
     public static func parse(string content: String) -> TranscriptionResult {
         let blocks = content
             .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\n\n(?=\\p{M})", with: "\n", options: .regularExpression)
             .components(separatedBy: "\n\n")
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 

@@ -61,10 +61,10 @@ import Testing
 
 @Test(arguments: [
     ("会议确认新网站按计划在下个月一号上线，支付功能本周五之前完成测试，退款错误明天修复。"
-        + "首页图片在测试之后更换，大约需要两天，推广方案下星期二之前提交。", "培训材料由"),
+        + "首页图片在测试之后更换，大约需要两天，推广方案「下星期二之前提交。」", "培训材料由"),
     ("会議では来月の公開日を守ることが確認され、支払い機能の試験は金曜日までに終える予定となった。"
         + "予算の残りは「紹介と電子メール」に使うことで合意した（広告は減らす。）", "研修の資"),
-    ("预算还剩下百分之三十，主要用于服务器和推广！是否需要增加广告费用，下次会议再决定？", "翻译")
+    ("预算还剩下百分之三十，主要用于服务器和推广！是否需要增加广告费用，『下次会议再决定？』", "翻译")
 ])
 func trimTruncatedTailKnowsTheMarksOfChineseAndJapanese(complete: String, cutOff: String) {
     #expect(SummaryPipeline.trimTruncatedTail(complete + cutOff) == complete)
