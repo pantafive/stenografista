@@ -277,6 +277,86 @@ struct SilenceHallucinationFilterTests {
         #expect(result.isEmpty)
     }
 
+    // MARK: - Short words whose time lies in the pause next to their sentence
+
+    private func filtered(_ call: String, room: Float = 0) -> [TranscriptionWord] {
+        let restOfTheCall = 20
+        var words: [TranscriptionWord] = [], samples: [Float] = []
+        for part in call.split(separator: " ") + ["|"] + [Substring](repeating: "word", count: restOfTheCall) {
+            let start = Double(samples.count) / Double(Self.sampleRate)
+            guard part != "|" else {
+                samples += level(room, seconds: 1)
+                continue
+            }
+            let isSilent = part.hasPrefix("(")
+            samples += isSilent ? level(room, seconds: 0.3) : tone(0.05, seconds: 0.3)
+            words.append(word(isSilent ? String(part.dropFirst().dropLast()) : String(part), start: start, end: (start + 0.3).rounded3()))
+        }
+        return TranscriptionUtils.filterSilenceHallucinations(words: words, samples: samples, sampleRate: Self.sampleRate)
+            .dropLast(restOfTheCall)
+    }
+
+    @Test("A short word whose time lies in the pause stays, in brackets here", arguments: [
+        "(A) small question first.",
+        "We start. | (I) am not sure.",
+        "We start. | (Is) Anna coming?",
+        "I am not sure, (a) friend of mine saw her.",
+        "В три часа (с) ней приедет коллега.",
+        "Es una idea, (¿a) ti te gusta?",
+        "Ya veo, (y) ¿esperamos?",
+        "We meet (at) 5 today.",
+        "We need | (a) new plan.",
+        "A good idea, I like (it.)",
+        "Es reicht (auch.) | Na gut.",
+        "It works, (right?) Yes.",
+        "Սա լավ (է։) Այո։"
+    ])
+    func shortWordStays(_ call: String) {
+        let everyWord = call.replacing("| ", with: "").replacing("(", with: "").replacing(")", with: "")
+
+        #expect(filtered(call).map(\.text).joined(separator: " ") == everyWord)
+        #expect(filtered(call, room: 0.0003).map(\.text).joined(separator: " ") == everyWord)
+    }
+
+    @Test func shortWordTakesTheTimeOfItsNeighbour() {
+        let result = filtered("(A) small one is (enough.)")
+
+        #expect(result == [word("A small", start: 0.3, end: 0.6), word("one", start: 0.6, end: 0.9), word("is enough.", start: 0.9, end: 1.2)])
+    }
+
+    @Test("A silent word joins a neighbour less than half a second away", arguments: [(0.48, true), (0.5, false)])
+    func silentWordJoinsOnlyCloseNeighbour(shift: Double, joins: Bool) {
+        let samples = level(0, seconds: 2) + tone(0.05, seconds: 8) + level(0, seconds: 2)
+        let heard = (0..<16).map { word("word", start: 2 + Double($0) * 0.5, end: 2.5 + Double($0) * 0.5) }
+        let words = [word("A", start: 2 - shift, end: 2.1 - shift)] + heard + [word("too.", start: 10 + shift, end: 10.1 + shift)]
+
+        let result = TranscriptionUtils.filterSilenceHallucinations(words: words, samples: samples, sampleRate: Self.sampleRate)
+
+        #expect(result.count == heard.count)
+        #expect(result.first?.text == (joins ? "A word" : "word"))
+        #expect(result.last?.text == (joins ? "word too." : "word"))
+    }
+
+    @Test("Words over silence are dropped when speech follows at once", arguments: [
+        ("Hello. | (Thank) (you.) Fine.", "Hello. Fine."),
+        ("Hello. | (Субтитры) (сделал) (DimaTorzok) Fine.", "Hello. Fine."),
+        ("Hello. | (you) Fine.", "Hello. Fine."),
+        ("Hello. | (Thank) (you) for that.", "Hello. for that."),
+        ("We wait, (Thank) (you.) Fine.", "We wait, Fine."),
+        ("We wait, (Bye.) Fine.", "We wait, Fine."),
+        ("We wait, | (you.) Fine.", "We wait, Fine."),
+        ("We wait, | (you) so what", "We wait, so what"),
+        ("We wait. (you.) Fine.", "We wait. Fine."),
+        ("We wait. (Bye.) Fine.", "We wait. Fine."),
+        ("We think (so) | Fine.", "We think Fine."),
+        ("See you (later) Yes.", "See you Yes."),
+        ("See you (later) ¿Vale?", "See you ¿Vale?"),
+        ("Hello. (I) | am here.", "Hello. am here.")
+    ])
+    func inventedWordsBeforeSpeechAreDropped(_ call: String, _ expected: String) {
+        #expect(filtered(call).map(\.text).joined(separator: " ") == expected)
+    }
+
     // MARK: - Adaptive noise floor
 
     @Test func noiseFloorIsTenthPercentileOfFrameRMS() {

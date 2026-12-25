@@ -141,20 +141,20 @@ public enum TranscriptionUtils {
         let floorRMS = noiseFloor(samples, sampleRate: sampleRate)
         let dropBelow = floorRMS * silenceMargin
 
-        let kept = words.filter { word in
+        let silent = words.map { word in
             let startIdx = max(0, Int(word.startTime * Double(sampleRate)))
             let endIdx = min(samples.count, Int(word.endTime * Double(sampleRate)))
-            guard endIdx > startIdx else { return true }
+            guard endIdx > startIdx else { return false }
 
             var sumSquares: Float = 0
             for i in startIdx..<endIdx {
                 sumSquares += samples[i] * samples[i]
             }
             let rms = (sumSquares / Float(endIdx - startIdx)).squareRoot()
-            return rms >= dropBelow
+            return rms < dropBelow
         }
 
-        let dropped = words.count - kept.count
+        let dropped = silent.count { $0 }
         guard Double(dropped) <= maxDroppedFraction * Double(words.count) else {
             Log.info(
                 "Silence filter: \(dropped)/\(words.count) words below the floor "
@@ -163,7 +163,35 @@ public enum TranscriptionUtils {
             )
             return words
         }
-        return kept
+        return words.indices.filter { !silent[$0] }.map { heard in
+            let word = words[heard]
+            let text = (heard - 1...heard + 1)
+                .filter { $0 == heard || isSilentPart($0, ofSentenceAt: heard, in: words, silent: silent) }
+                .map { words[$0].text }
+                .joined(separator: " ")
+            return TranscriptionWord(
+                text: text, startTime: word.startTime, endTime: word.endTime,
+                confidence: word.confidence, attachment: word.attachment
+            )
+        }
+    }
+
+    private static func isSilentPart(
+        _ index: Int, ofSentenceAt heard: Int, in words: [TranscriptionWord], silent: [Bool]
+    ) -> Bool {
+        guard words.indices.contains(index), silent[index] else { return false }
+        let word = words[index], neighbour = words[heard]
+        let shifts = 0..<MergedTrackPipeline.longestShiftIntoPause
+        if index > heard {
+            return shifts.contains(word.startTime - neighbour.endTime)
+                && word.endsSentence && !neighbour.endsSentence && !word.startsWithCapital
+        }
+        guard shifts.contains(neighbour.startTime - word.startTime), !word.endsSentence else { return false }
+        if index == 0 || words[index - 1].endsSentence { return word.text.first?.isLowercase != true }
+        let previous = words[index - 1]
+        let followsMark = previous.text.last?.isPunctuation == true
+        let followsAtOnce = word.startTime - previous.endTime < MergedTrackPipeline.longestShiftIntoPause
+        return (followsAtOnce || !followsMark) && !silent[index - 1] && !neighbour.startsWithCapital
     }
 
     public static func collectSpeakers(

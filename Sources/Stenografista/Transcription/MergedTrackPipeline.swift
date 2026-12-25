@@ -478,8 +478,9 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
         return result
     }
 
+    static let longestShiftIntoPause = 0.5
+
     private static func withoutSilentWords(_ labeledWords: [LabeledWord], silent: [Bool]) -> [LabeledWord] {
-        let longestShiftIntoPause = 0.5
         var kept: [LabeledWord] = []
         var phraseLostItsStart = false
         for (index, labeled) in labeledWords.enumerated() {
@@ -509,13 +510,10 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
     }
 
     private static func isStartOfUnfinishedSentence(_ word: TranscriptionWord, after previous: TranscriptionWord?) -> Bool {
-        func endsSentence(_ word: TranscriptionWord) -> Bool {
-            word.text.last.map { ".!?…。！？".contains($0) } ?? false
-        }
-        if endsSentence(word) { return false }
+        if word.endsSentence { return false }
         if word.attachment == .afterMark { return true }
         let startsWithSmallLetter = word.attachment == nil && word.text.first?.isLowercase == true
-        return (previous.map(endsSentence) ?? true) && !startsWithSmallLetter
+        return (previous?.endsSentence ?? true) && !startsWithSmallLetter
     }
 
     func attributeSpeakers(

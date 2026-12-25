@@ -222,8 +222,8 @@ struct SeparateTracksPipelineTests {
         let extractor = MockTrackExtractor()
 
         extractor.stubbedTracks = [
-            1: Self.track(sampleRate: 16000, seconds: 2.0, speechRanges: [(0.0, 1.0)]),
-            2: Self.track(sampleRate: 16000, seconds: 2.0, speechRanges: [(1.0, 2.0)])
+            1: Self.track(sampleRate: 16000, seconds: 3.0, speechRanges: [(0.0, 1.0)]),
+            2: Self.track(sampleRate: 16000, seconds: 3.0, speechRanges: [(1.0, 2.0)])
         ]
 
         func words(_ prefix: String, from origin: Double) -> [TranscriptionWord] {
@@ -235,7 +235,7 @@ struct SeparateTracksPipelineTests {
 
         recognizer.callResults = [
             words("mic-speech", from: 0.0) + [TranscriptionWord(text: "mic-outro", startTime: 1.2, endTime: 1.5)],
-            [TranscriptionWord(text: "sys-outro", startTime: 0.5, endTime: 0.8)] + words("sys-speech", from: 1.0)
+            words("sys-speech", from: 1.0) + [TranscriptionWord(text: "sys-outro", startTime: 2.5, endTime: 2.8)]
         ]
 
         let pipeline = SeparateTracksPipeline(speechRecognizer: recognizer)
