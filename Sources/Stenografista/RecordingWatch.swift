@@ -4,7 +4,8 @@ struct RecordingWatch {
     static let advice: [AppErrorKind: String] = [
         .recordingNotSaved: "The disk may be full. Free up space and the recording will continue.",
         .callAudioMissing: "Stop the recording and start it again. If that doesn\u{2019}t help, restart your Mac.",
-        .microphoneMissing: "Check the microphone and its permission in System Settings, then start the recording again."
+        .microphoneMissing: "Connect a microphone or choose one in System Settings > Sound, and the recording will pick it up. "
+            + "If microphone permission is off, allow it and start the recording again."
     ]
 
     private struct Track {
