@@ -174,8 +174,8 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         }
 
         if micDropped > 0 || systemDropped > 0 {
-            Log.info("Silence filter: dropped mic=\(micDropped) system=\(systemDropped) words " +
-                "below the track's noise floor", tag: "SeparatePipeline")
+            Log.info("Silence filter: words below the track's noise floor removed or joined to a neighbour: " +
+                "mic=\(micDropped) system=\(systemDropped)", tag: "SeparatePipeline")
         }
 
         Log.info("STT complete: mic=\(micResult.count) words, system=\(systemResult.count) words", tag: "SeparatePipeline")

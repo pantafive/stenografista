@@ -103,6 +103,14 @@ public struct TranscriptionWord: Codable, Sendable, Equatable {
         self.attachment = attachment
     }
 
+    var endsSentence: Bool {
+        text.last.map { ".!?…。！？؟।։".contains($0) } ?? false
+    }
+
+    var startsWithCapital: Bool {
+        text.first(where: \.isLetter)?.isUppercase == true
+    }
+
     func timed(from startTime: Double, to endTime: Double) -> Self {
         Self(text: text, startTime: startTime, endTime: endTime, confidence: confidence, attachment: attachment)
     }

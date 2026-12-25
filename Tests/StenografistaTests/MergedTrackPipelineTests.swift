@@ -307,6 +307,18 @@ struct MergedTrackSilenceFilterTests {
         #expect(try await spoken(opening, mic: [(0.41, 1)], system: [(5, 6)]) == ["You: I think"])
     }
 
+    @Test("The Arabic question mark, the Hindi and the Armenian full stop end a sentence", arguments: [
+        (ended: "صحيح؟", first: "أنا", next: "هنا"),
+        (ended: "ठीक।", first: "मैं", next: "यहाँ"),
+        (ended: "լավ։", first: "Ես", next: "այստեղ")
+    ])
+    func marksOfOtherScriptsEndSentence(ended: String, first: String, next: String) async throws {
+        let firstWord = spacedWords((ended, 1, 1.7), (first, 2.1, 2.5), (next, 2.51, 3))
+        #expect(try await spoken(firstWord, mic: [(2.51, 3)], system: [(1, 1.7)]) == ["Unknown: \(ended)", "You: \(first) \(next)"])
+        let quietAnswer = spacedWords(("OK.", 1, 1.7), (ended, 2.1, 2.5), (next, 2.51, 3))
+        #expect(try await spoken(quietAnswer, mic: [(2.51, 3)], system: [(1, 1.7)]) == ["Unknown: OK.", "You: \(next)"])
+    }
+
     @Test("The small first letter of a name stays in a Japanese phrase")
     func smallFirstLetterOfNameStays() async throws {
         let words = phrase(("はい。", 1, 1.7), ("i", 2.1, 2.4), ("Phone", 2.41, 2.7), ("です", 2.7, 3))
