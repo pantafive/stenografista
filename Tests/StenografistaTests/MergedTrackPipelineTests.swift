@@ -200,6 +200,118 @@ private func diarizedMergedFixture() -> (MockSpeechRecognizer, MockTrackExtracto
     #expect(debug[2].reason == "mic_only", "zero-dur word with silent system and active mic → mic_only")
 }
 
+// MARK: - Silence filter
+
+@Suite("Silence filter of the merged track")
+struct MergedTrackSilenceFilterTests {
+    private func spoken(
+        _ words: [TranscriptionWord], mic: [(Double, Double)], system: [(Double, Double)], diarizer: SpeakerDiarizer? = nil
+    ) async throws -> [String] {
+        let recognizer = MockSpeechRecognizer()
+        recognizer.stubbedWords = words
+        let extractor = MockTrackExtractor()
+        extractor.stubbedTracks = [
+            0: generateMicWithSpeech(sampleRate: 16000, duration: 10, speechRanges: mic + system),
+            1: generateMicWithSpeech(sampleRate: 16000, duration: 10, speechRanges: mic),
+            2: generateMicWithSpeech(sampleRate: 16000, duration: 10, speechRanges: system)
+        ]
+        let result = try await MergedTrackPipeline(speechRecognizer: recognizer, speakerDiarizer: diarizer)
+            .run(m4aPath: "/tmp/test_merged.m4a", trackExtractor: extractor, sttSampleRate: 16000)
+        return Transcriber.groupIntoSegments(result.labeledWords).map { "\($0.speaker): \($0.text)" }
+    }
+
+    private func phrase(_ parts: (String, Double, Double)...) -> [TranscriptionWord] {
+        parts.enumerated().map { index, part in
+            TranscriptionWord(text: part.0, startTime: part.1, endTime: part.2,
+                              attachment: index == 0 ? .afterMark : .always)
+        }
+    }
+
+    @Test("The first character of a phrase stays when its time lies in the pause before the phrase")
+    func firstCharacterStays() async throws {
+        let japanese = phrase(("お", 0.55, 0.93), ("は", 0.93, 1.05), ("よう", 1.05, 1.19), ("ございます。", 1.19, 1.57))
+        #expect(try await spoken(japanese, mic: [(0.94, 1.6)], system: [(5, 6)]) == ["You: おはようございます。"])
+        let thai = phrase(("ปัญหา", 1, 1.6), ("ครับ", 1.6, 2)) + phrase(("ค", 2.22, 2.4), ("ื", 2.41, 2.56), ("นนี้", 2.56, 2.9))
+        #expect(try await spoken(thai, mic: [(1, 2), (2.41, 3)], system: [(5, 6)]) == ["You: ปัญหาครับ คืนนี้"])
+    }
+
+    @Test("A first character in the pause goes to the speaker of its own phrase, not to the one before")
+    func firstCharacterKeepsItsSpeaker() async throws {
+        let words = phrase(("は", 1, 1.4), ("い。", 1.4, 2)) + phrase(("了", 2.1, 2.3), ("解", 2.31, 2.6), ("しました。", 2.6, 3))
+            + phrase(("で", 3.1, 3.3), ("は、", 3.31, 3.9))
+        #expect(try await spoken(words, mic: [(2.31, 3)], system: [(1, 2), (3.31, 4)])
+            == ["Unknown: はい。", "You: 了解しました。", "Unknown: では、"])
+    }
+
+    @Test("Between two far-end speakers a first character in the pause goes to the one who says the phrase")
+    func firstCharacterKeepsItsFarEndSpeaker() async throws {
+        let diarizer = MockSpeakerDiarizer()
+        diarizer.stubbedSegments = [
+            DiarizationSegment(speakerId: "SPEAKER_00", startTime: 1, endTime: 2.25),
+            DiarizationSegment(speakerId: "SPEAKER_01", startTime: 2.3, endTime: 3)
+        ]
+        let words = phrase(("は", 1, 1.4), ("い。", 1.4, 2)) + phrase(("了", 2.1, 2.3), ("解", 2.31, 2.6), ("しました。", 2.6, 3))
+        #expect(try await spoken(words, mic: [(5, 6)], system: [(1, 2), (2.31, 3)], diarizer: diarizer)
+            == ["S1: はい。", "S2: 了解しました。"])
+    }
+
+    @Test("A phrase invented over silence is dropped as a whole")
+    func inventedPhraseIsDropped() async throws {
+        let words = phrase(("は", 1, 1.4), ("い。", 1.4, 2))
+            + phrase(("ご", 5, 5.2), ("視", 5.2, 5.4), ("聴", 5.4, 5.6), ("ありがとう", 5.6, 6), ("ございました。", 6.7, 6.9))
+            + phrase(("了", 7, 7.2), ("解。", 7.2, 8))
+        #expect(try await spoken(words, mic: [(1, 2)], system: [(7, 8)]) == ["You: はい。", "Unknown: 了解。"])
+    }
+
+    @Test("A sentence invented over silence is dropped when the next real one follows without a space")
+    func inventedSentenceBeforeSpeechIsDropped() async throws {
+        let words = phrase(("ご視聴", 5, 5.6), ("ありがとう", 5.6, 6), ("ございました。", 6, 6.5), ("了", 7, 7.2), ("解。", 7.2, 8))
+        #expect(try await spoken(words, mic: [(1, 2)], system: [(7, 8)]) == ["Unknown: 了解。"])
+    }
+
+    @Test("The space before a phrase stays when its first word was invented over silence")
+    func spaceBeforePhraseStays() async throws {
+        let one = phrase(("好的", 1, 2)) + phrase(("我们", 4, 4.4), ("开始吧", 7, 8))
+        #expect(try await spoken(one, mic: [(1, 2), (7, 8)], system: [(9, 9.5)]) == ["You: 好的 开始吧"])
+        let several = phrase(("好的", 1, 2)) + phrase(("我们", 4, 4.4), ("今天", 4.4, 4.8), ("开始吧", 7, 8), ("明天", 8, 8.5))
+        #expect(try await spoken(several, mic: [(1, 2), (7, 8.5)], system: [(9, 9.5)]) == ["You: 好的 开始吧明天"])
+    }
+
+    @Test("No space appears where a word was dropped from the middle of a phrase")
+    func noSpaceInsidePhrase() async throws {
+        let words = phrase(("好的", 1, 2), ("我们", 4, 4.4), ("开始吧", 7, 8))
+        #expect(try await spoken(words, mic: [(1, 2), (7, 8)], system: [(9, 9.5)]) == ["You: 好的开始吧"])
+    }
+
+    private func spacedWords(_ parts: (String, Double, Double)...) -> [TranscriptionWord] {
+        parts.map { TranscriptionWord(text: $0.0, startTime: $0.1, endTime: $0.2) }
+    }
+
+    @Test("A short first word stays in a language with spaces and goes to the speaker of its own phrase")
+    func shortFirstWordStays() async throws {
+        let words = spacedWords(("Is", 1, 1.4), ("Anna", 1.4, 1.7), ("coming?", 1.7, 2), ("I", 2.1, 2.5), ("am", 2.5, 2.7), ("not", 2.7, 3))
+        #expect(try await spoken(words, mic: [(2.51, 3)], system: [(1, 2)]) == ["Unknown: Is Anna coming?", "You: I am not"])
+    }
+
+    @Test("Words invented over silence are dropped in a language with spaces")
+    func inventedWordsAreDropped() async throws {
+        let words = spacedWords(("Hello.", 1, 2), ("Thank", 5, 5.3), ("you.", 5.3, 5.6), ("Fine.", 7, 8))
+        #expect(try await spoken(words, mic: [(1, 2)], system: [(7, 8)]) == ["You: Hello.", "Unknown: Fine."])
+    }
+
+    @Test("Words invented in the last stretch of a window are dropped although their time lies after the next real word")
+    func inventedWordsOutOfOrderAreDropped() async throws {
+        let words = spacedWords(("Hello.", 1, 2), ("[BLANK", 8.5, 9), ("_AUDIO]", 9, 9.5), ("Fine.", 5, 6))
+        #expect(try await spoken(words, mic: [(1, 2)], system: [(5, 6)]) == ["You: Hello.", "Unknown: Fine."])
+    }
+
+    @Test("A long word invented over silence is dropped even when the next one reaches into real speech")
+    func longInventedWordIsDropped() async throws {
+        let words = phrase(("は", 1, 1.4), ("い。", 1.4, 2)) + phrase(("音", 4.1, 5.5), ("楽)", 5.5, 7))
+        #expect(try await spoken(words, mic: [(1, 2)], system: [(6.9, 8)]) == ["You: はい。", "Unknown: 楽)"])
+    }
+}
+
 // MARK: - Transcriber Pipeline Delegation Tests
 
 @Test(.timeLimit(.minutes(1))) func transcriber_delegatesToPipeline() async throws {
