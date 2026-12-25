@@ -299,6 +299,44 @@ struct MergedTrackSilenceFilterTests {
         #expect(try await spoken(words, mic: [(1, 2)], system: [(7, 8)]) == ["You: Hello.", "Unknown: Fine."])
     }
 
+    @Test("Short first words with a comma and the first word of the call stay")
+    func otherShortFirstWordsStay() async throws {
+        let comma = spacedWords(("Coming?", 1, 1.7), ("No,", 2.1, 2.5), ("not", 2.51, 3))
+        #expect(try await spoken(comma, mic: [(2.51, 3)], system: [(1, 1.7)]) == ["Unknown: Coming?", "You: No, not"])
+        let opening = spacedWords(("I", 0.1, 0.4), ("think", 0.41, 1))
+        #expect(try await spoken(opening, mic: [(0.41, 1)], system: [(5, 6)]) == ["You: I think"])
+    }
+
+    @Test("The small first letter of a name stays in a Japanese phrase")
+    func smallFirstLetterOfNameStays() async throws {
+        let words = phrase(("はい。", 1, 1.7), ("i", 2.1, 2.4), ("Phone", 2.41, 2.7), ("です", 2.7, 3))
+        #expect(try await spoken(words, mic: [(2.41, 3)], system: [(1, 1.7)]) == ["Unknown: はい。", "You: iPhoneです"])
+    }
+
+    @Test("The last invented word is dropped when speech follows at once", arguments: [
+        [("Hello.", 1.0, 2.0), ("Thank", 4.3, 4.6), ("you.", 4.65, 4.9), ("Fine.", 5, 6)],
+        [("Hello.", 1, 2), ("Субтитры", 3.4, 3.9), ("сделал", 3.9, 4.3), ("DimaTorzok", 4.55, 4.95), ("Fine.", 5, 6)],
+        [("Hello.", 1, 2), ("you", 4.6, 4.9), ("Fine.", 5, 6)]
+    ])
+    func lastInventedWordBeforeSpeechIsDropped(_ parts: [(String, Double, Double)]) async throws {
+        let words = parts.map { TranscriptionWord(text: $0.0, startTime: $0.1, endTime: $0.2) }
+        #expect(try await spoken(words, mic: [(1, 2)], system: [(5, 6)]) == ["You: Hello.", "Unknown: Fine."])
+    }
+
+    @Test("A quiet last word of one speaker is not given to the other who answers at once", arguments: ["right?", "later", "Anna"])
+    func quietLastWordIsNotGivenToTheOtherSpeaker(_ last: String) async throws {
+        let words = spacedWords(("It", 1, 1.3), ("works,", 1.3, 1.7), (last, 1.75, 2.05), ("Yes.", 2.1, 3))
+        #expect(try await spoken(words, mic: [(2.1, 3)], system: [(1, 1.7)]) == ["Unknown: It works,", "You: Yes."])
+    }
+
+    @Test("The end of an invented Japanese sentence is dropped when speech follows at once")
+    func endOfInventedJapaneseSentenceIsDropped() async throws {
+        let sameSegment = phrase(("ご視聴", 5, 5.6), ("ありがとう", 5.6, 6), ("ございました。", 6.65, 6.95), ("了", 7, 7.2), ("解。", 7.2, 8))
+        #expect(try await spoken(sameSegment, mic: [(1, 2)], system: [(7, 8)]) == ["Unknown: 了解。"])
+        let nextWindowInEnglish = phrase(("はい。", 1, 1.7), ("す。", 2.1, 2.4)) + spacedWords(("Hello.", 2.51, 3))
+        #expect(try await spoken(nextWindowInEnglish, mic: [(2.51, 3)], system: [(1, 1.7)]) == ["Unknown: はい。", "You: Hello."])
+    }
+
     @Test("Words invented in the last stretch of a window are dropped although their time lies after the next real word")
     func inventedWordsOutOfOrderAreDropped() async throws {
         let words = spacedWords(("Hello.", 1, 2), ("[BLANK", 8.5, 9), ("_AUDIO]", 9, 9.5), ("Fine.", 5, 6))

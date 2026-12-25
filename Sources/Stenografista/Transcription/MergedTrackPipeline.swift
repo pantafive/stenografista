@@ -491,7 +491,8 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
             var beginning = ""
             if index > 0, silent[index - 1], word.attachment != .afterMark {
                 let previous = labeledWords[index - 1].word
-                if (0..<longestShiftIntoPause).contains(word.startTime - previous.startTime) {
+                if (0..<longestShiftIntoPause).contains(word.startTime - previous.startTime),
+                   isStartOfUnfinishedSentence(previous, after: index > 1 ? labeledWords[index - 2].word : nil) {
                     beginning = previous.text + WordSpacing.separator(after: previous.text, before: word)
                 }
             }
@@ -505,6 +506,16 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
             phraseLostItsStart = false
         }
         return kept
+    }
+
+    private static func isStartOfUnfinishedSentence(_ word: TranscriptionWord, after previous: TranscriptionWord?) -> Bool {
+        func endsSentence(_ word: TranscriptionWord) -> Bool {
+            word.text.last.map { ".!?…。！？".contains($0) } ?? false
+        }
+        if endsSentence(word) { return false }
+        if word.attachment == .afterMark { return true }
+        let startsWithSmallLetter = word.attachment == nil && word.text.first?.isLowercase == true
+        return (previous.map(endsSentence) ?? true) && !startsWithSmallLetter
     }
 
     func attributeSpeakers(
