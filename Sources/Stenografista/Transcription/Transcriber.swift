@@ -381,7 +381,9 @@ public final class Transcriber: @unchecked Sendable {
 
     private static func makeSegment(speaker: String, words: [TranscriptionWord]) -> TranscriptSegment {
         precondition(!words.isEmpty, "makeSegment called with empty words array")
-        let text = words.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+        let text = words.dropFirst().reduce(words[0].text.trimmingCharacters(in: .whitespaces)) { text, word in
+            text + WordSpacing.separator(after: text, before: word) + word.text.trimmingCharacters(in: .whitespaces)
+        }
         return TranscriptSegment(
             speaker: speaker,
             // words is non-empty (precondition above)

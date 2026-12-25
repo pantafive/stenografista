@@ -121,19 +121,32 @@ public final class WhisperKitSpeechRecognizer: SpeechRecognizer, @unchecked Send
             })
         }
 
+        return Self.words(from: windows, specialTokenBegin: whisper.tokenizer?.specialTokens.specialTokenBegin ?? .max)
+    }
+
+    static func words(
+        from windows: [(language: String?, segments: [TranscriptionSegment])], specialTokenBegin: Int
+    ) -> [TranscriptionWord] {
+        let languagesWithoutSpaces: Set<String?> = ["zh", "yue", "ja", "th", "lo", "my"]
         var words = [TranscriptionWord]()
         for window in windows {
+            let writtenWithoutSpaces = languagesWithoutSpaces.contains(window.language)
             for segment in window.segments {
                 guard let timings = segment.words else { continue }
+                var startsPhrase = timings.first?.tokens.first == segment.tokens.first { $0 < specialTokenBegin }
                 for timing in timings {
                     let text = timing.word.trimmingCharacters(in: CharacterSet.whitespaces)
+                    startsPhrase = startsPhrase || timing.word.first?.isWhitespace == true
                     guard !text.isEmpty else { continue }
+                    let attachment: Attachment = startsPhrase ? .afterMark : .always
                     words.append(TranscriptionWord(
                         text: text,
                         startTime: Double(timing.start).rounded3(),
                         endTime: Double(timing.end).rounded3(),
-                        confidence: timing.probability
+                        confidence: timing.probability,
+                        attachment: writtenWithoutSpaces ? attachment : nil
                     ))
+                    startsPhrase = false
                 }
             }
         }

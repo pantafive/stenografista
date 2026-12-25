@@ -214,12 +214,7 @@ public final class ForcedAligner: @unchecked Sendable {
     ) -> [TranscriptionWord] {
         if original.count == aligned.count {
             let result = zip(original, aligned).map { orig, al in
-                TranscriptionWord(
-                    text: orig.text,
-                    startTime: Double(al.startTime) + audioOffset,
-                    endTime: Double(al.endTime) + audioOffset,
-                    confidence: orig.confidence
-                )
+                orig.timed(from: Double(al.startTime) + audioOffset, to: Double(al.endTime) + audioOffset)
             }
 
             let zeroDurCount = result.filter { $0.startTime == $0.endTime }.count
@@ -257,11 +252,9 @@ public final class ForcedAligner: @unchecked Sendable {
                     if alignNorm != origNorm {
                         mismatchedTokens.append((original: origNorm, aligned: alignNorm))
                     }
-                    result.append(TranscriptionWord(
-                        text: orig.text,
-                        startTime: Double(aligned[searchIdx].startTime) + audioOffset,
-                        endTime: Double(aligned[searchIdx].endTime) + audioOffset,
-                        confidence: orig.confidence
+                    result.append(orig.timed(
+                        from: Double(aligned[searchIdx].startTime) + audioOffset,
+                        to: Double(aligned[searchIdx].endTime) + audioOffset
                     ))
                     alignedIdx = searchIdx + 1
                     found = true
@@ -282,12 +275,7 @@ public final class ForcedAligner: @unchecked Sendable {
                     if joined == origNorm {
                         let startTime = Double(aligned[concatStart].startTime) + audioOffset
                         let endTime = Double(aligned[concatEnd - 1].endTime) + audioOffset
-                        result.append(TranscriptionWord(
-                            text: orig.text,
-                            startTime: startTime,
-                            endTime: endTime,
-                            confidence: orig.confidence
-                        ))
+                        result.append(orig.timed(from: startTime, to: endTime))
                         alignedIdx = concatEnd
                         found = true
                         matchedFlags.append(true)
@@ -441,12 +429,7 @@ public final class ForcedAligner: @unchecked Sendable {
                 let wordDur = spanDuration * charFrac
                 let newStart = cursor
                 let newEnd = cursor + wordDur
-                out[idx] = TranscriptionWord(
-                    text: out[idx].text,
-                    startTime: newStart,
-                    endTime: newEnd,
-                    confidence: out[idx].confidence
-                )
+                out[idx] = out[idx].timed(from: newStart, to: newEnd)
                 cursor = newEnd
                 interpolatedCount += 1
             }
@@ -466,21 +449,13 @@ public final class ForcedAligner: @unchecked Sendable {
 
         for i in 0..<out.count {
             if out[i].endTime - out[i].startTime < minDuration {
-                out[i] = TranscriptionWord(
-                    text: out[i].text,
-                    startTime: out[i].startTime,
-                    endTime: out[i].startTime + minDuration,
-                    confidence: out[i].confidence
-                )
+                out[i] = out[i].timed(from: out[i].startTime, to: out[i].startTime + minDuration)
                 correctionCount += 1
             }
 
             if i + 1 < out.count, out[i + 1].startTime < out[i].startTime {
-                out[i + 1] = TranscriptionWord(
-                    text: out[i + 1].text,
-                    startTime: out[i].startTime,
-                    endTime: max(out[i + 1].endTime, out[i].startTime + minDuration),
-                    confidence: out[i + 1].confidence
+                out[i + 1] = out[i + 1].timed(
+                    from: out[i].startTime, to: max(out[i + 1].endTime, out[i].startTime + minDuration)
                 )
                 correctionCount += 1
             }

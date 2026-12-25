@@ -53,7 +53,7 @@ public enum SRTParser {
 
             guard let (startTime, endTime) = parseTimingLine(lines[1]) else { continue }
 
-            let textContent = lines[2...].joined(separator: " ")
+            let textContent = lines[3...].reduce(lines[2]) { $0 + WordSpacing.separator(betweenPhrases: $0, $1) + $1 }
             let (speaker, text) = extractSpeaker(from: textContent)
 
             guard !text.isEmpty else { continue }

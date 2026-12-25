@@ -364,7 +364,7 @@ public enum TranscriptReconstruction {
                     continue
                 }
 
-                let separator = gap <= 2.0 ? " " : "\n\n"
+                let separator = gap <= 2.0 ? WordSpacing.separator(after: current.text, before: next.words.first) : "\n\n"
                 let paragraphNote = gap <= 2.0 ? "same paragraph" : "new paragraph"
 
                 let mergedText = current.text + separator + next.text
@@ -558,7 +558,7 @@ public enum TranscriptReconstruction {
         } else if b.text.isEmpty {
             text = a.text
         } else {
-            text = a.text + " " + b.text
+            text = a.text + WordSpacing.separator(after: a.text, before: b.words.first) + b.text
         }
         return TranscriptSegment(
             speaker: a.speaker,
@@ -605,7 +605,8 @@ public enum TranscriptReconstruction {
         } else if finalA2Text.isEmpty {
             mergedText = a1Text
         } else {
-            mergedText = a1Text + " " + finalA2Text
+            let separator = stripCount > 0 ? " " : WordSpacing.separator(after: a1Text, before: a2.words.first)
+            mergedText = a1Text + separator + finalA2Text
         }
 
         let a2WordsFiltered = stripCount > 0 ? Array(a2.words.dropFirst(min(stripCount, a2.words.count))) : a2.words
