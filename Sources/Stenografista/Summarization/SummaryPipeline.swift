@@ -186,8 +186,8 @@ public final class SummaryPipeline: @unchecked Sendable {
     }
 
     static func trimTruncatedTail(_ text: String) -> String {
-        let terminators: Set<Character> = [".", "!", "?", "…"]
-        let closers: Set<Character> = ["»", "\"", "”", "'", "’", ")", "]"]
+        let terminators: Set<Character> = [".", "!", "?", "…", "。", "！", "？"]
+        let closers: Set<Character> = ["»", "\"", "”", "'", "’", ")", "]", "」", "』", "）"]
         let chars = Array(text)
 
         var cut: Int?

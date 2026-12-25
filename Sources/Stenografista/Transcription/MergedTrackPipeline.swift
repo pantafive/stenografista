@@ -191,19 +191,13 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
             speakers = labeledWords.isEmpty ? [] : ["Unknown"]
         }
 
-        let beforeFilter = labeledWords.count
-        let silenceIndices = Set(
-            wordAttributions.indices.filter { wordAttributions[$0].reason == "both_silent" }
-        )
-        if !silenceIndices.isEmpty {
-            labeledWords = labeledWords.enumerated().compactMap {
-                silenceIndices.contains($0.offset) ? nil : $0.element
-            }
-            wordAttributions = wordAttributions.enumerated().compactMap {
-                silenceIndices.contains($0.offset) ? nil : $0.element
-            }
+        let silent = wordAttributions.map { $0.reason == "both_silent" }
+        if silent.contains(true) {
+            let beforeFilter = labeledWords.count
+            labeledWords = Self.withoutSilentWords(labeledWords, silent: silent)
+            wordAttributions = zip(wordAttributions, silent).filter { !$0.1 }.map(\.0)
             Log.info(
-                "Silence filter: removed \(beforeFilter - labeledWords.count) words in silent regions",
+                "Silence filter: \(beforeFilter - labeledWords.count) words in silent regions removed or joined to the next one",
                 tag: "MergedPipeline"
             )
         }
@@ -482,6 +476,46 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
             result[SpeakerAttribution.readableSpeakerId(rawId)] = emb
         }
         return result
+    }
+
+    private static func withoutSilentWords(_ labeledWords: [LabeledWord], silent: [Bool]) -> [LabeledWord] {
+        let longestShiftIntoPause = 0.5
+        var kept: [LabeledWord] = []
+        var phraseLostItsStart = false
+        for (index, labeled) in labeledWords.enumerated() {
+            let word = labeled.word
+            if silent[index] {
+                phraseLostItsStart = phraseLostItsStart || word.attachment == .afterMark
+                continue
+            }
+            var beginning = ""
+            if index > 0, silent[index - 1], word.attachment != .afterMark {
+                let previous = labeledWords[index - 1].word
+                if (0..<longestShiftIntoPause).contains(word.startTime - previous.startTime),
+                   isStartOfUnfinishedSentence(previous, after: index > 1 ? labeledWords[index - 2].word : nil) {
+                    beginning = previous.text + WordSpacing.separator(after: previous.text, before: word)
+                }
+            }
+            kept.append(LabeledWord(
+                word: TranscriptionWord(
+                    text: beginning + word.text, startTime: word.startTime, endTime: word.endTime, confidence: word.confidence,
+                    attachment: phraseLostItsStart ? .afterMark : word.attachment
+                ),
+                speaker: labeled.speaker
+            ))
+            phraseLostItsStart = false
+        }
+        return kept
+    }
+
+    private static func isStartOfUnfinishedSentence(_ word: TranscriptionWord, after previous: TranscriptionWord?) -> Bool {
+        func endsSentence(_ word: TranscriptionWord) -> Bool {
+            word.text.last.map { ".!?…。！？".contains($0) } ?? false
+        }
+        if endsSentence(word) { return false }
+        if word.attachment == .afterMark { return true }
+        let startsWithSmallLetter = word.attachment == nil && word.text.first?.isLowercase == true
+        return (previous.map(endsSentence) ?? true) && !startsWithSmallLetter
     }
 
     func attributeSpeakers(

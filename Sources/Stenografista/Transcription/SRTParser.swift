@@ -38,6 +38,7 @@ public enum SRTParser {
     public static func parse(string content: String) -> TranscriptionResult {
         let blocks = content
             .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\n\n(?=\\p{M})", with: "\n", options: .regularExpression)
             .components(separatedBy: "\n\n")
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -53,7 +54,7 @@ public enum SRTParser {
 
             guard let (startTime, endTime) = parseTimingLine(lines[1]) else { continue }
 
-            let textContent = lines[2...].joined(separator: " ")
+            let textContent = lines[3...].reduce(lines[2]) { $0 + WordSpacing.separator(betweenPhrases: $0, $1) + $1 }
             let (speaker, text) = extractSpeaker(from: textContent)
 
             guard !text.isEmpty else { continue }

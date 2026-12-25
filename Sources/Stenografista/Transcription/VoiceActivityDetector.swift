@@ -125,12 +125,7 @@ public final class VoiceActivityDetector: @unchecked Sendable {
         return words.map { word in
             let remappedStart = remapTime(word.startTime, sampleRate: sampleRate, map: segmentMap)
             let remappedEnd = remapTime(word.endTime, sampleRate: sampleRate, map: segmentMap)
-            return TranscriptionWord(
-                text: word.text,
-                startTime: remappedStart,
-                endTime: max(remappedStart, remappedEnd),
-                confidence: word.confidence
-            )
+            return word.timed(from: remappedStart, to: max(remappedStart, remappedEnd))
         }
     }
 

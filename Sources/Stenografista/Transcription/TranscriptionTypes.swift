@@ -91,12 +91,20 @@ public struct TranscriptionWord: Codable, Sendable, Equatable {
     public let startTime: Double
     public let endTime: Double
     public let confidence: Float?
+    public let attachment: Attachment?
 
-    public init(text: String, startTime: Double, endTime: Double, confidence: Float? = nil) {
+    public init(
+        text: String, startTime: Double, endTime: Double, confidence: Float? = nil, attachment: Attachment? = nil
+    ) {
         self.text = text
         self.startTime = startTime
         self.endTime = endTime
         self.confidence = confidence
+        self.attachment = attachment
+    }
+
+    func timed(from startTime: Double, to endTime: Double) -> Self {
+        Self(text: text, startTime: startTime, endTime: endTime, confidence: confidence, attachment: attachment)
     }
 }
 

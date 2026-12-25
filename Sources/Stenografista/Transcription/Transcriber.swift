@@ -381,7 +381,9 @@ public final class Transcriber: @unchecked Sendable {
 
     private static func makeSegment(speaker: String, words: [TranscriptionWord]) -> TranscriptSegment {
         precondition(!words.isEmpty, "makeSegment called with empty words array")
-        let text = words.map { $0.text.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
+        let text = words.dropFirst().reduce(words[0].text.trimmingCharacters(in: .whitespaces)) { text, word in
+            text + WordSpacing.separator(after: text, before: word) + word.text.trimmingCharacters(in: .whitespaces)
+        }
         return TranscriptSegment(
             speaker: speaker,
             // words is non-empty (precondition above)
@@ -437,7 +439,7 @@ public final class Transcriber: @unchecked Sendable {
     static func writeSRT(_ result: TranscriptionResult, to path: String) throws {
         var srt = ""
         for (index, segment) in result.segments.enumerated() {
-            let srtText = segment.text.replacingOccurrences(of: "\n\n", with: "\n")
+            let srtText = segment.text.replacingOccurrences(of: "\n\n", with: "\n", options: .literal)
             srt += "\(index + 1)\n"
             srt += "\(srtTime(segment.startTime)) --> \(srtTime(segment.endTime))\n"
             srt += "[\(segment.speaker)] \(srtText)\n"
