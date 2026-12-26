@@ -828,23 +828,22 @@ extension RecordingManagerWindow {
               case .assignAsHost = action.type else { return }
 
         let labels = action.allLabels ?? [action.transcriptLabel]
-        let mergedPath = action.mergedPath
-        let srtPath = PathUtils.transcriptPath(for: mergedPath)
-
         let alert = NSAlert.branded()
         alert.messageText = "Assign as Host?"
         let speakerName = Summarizer.humanReadableLabel(labels.first ?? "")
-        alert.informativeText = "This will relabel \(speakerName) as Host in the transcript and regenerate the summary."
+        alert.informativeText = "This will relabel \(speakerName) as Host in the transcript."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "Assign")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        makeHost(labels: labels, mergedPath: action.mergedPath, speakerName: speakerName)
+    }
 
+    func makeHost(labels: [String], mergedPath: String, speakerName: String) {
+        let srtPath = PathUtils.transcriptPath(for: mergedPath)
         changeReversibly { change in
             change.keepFiles([srtPath])
             Self.relabelSpeakerAsHost(labels: labels, mergedPath: mergedPath, srtPath: srtPath)
-            try? FileManager.default.removeItem(atPath: PathUtils.summaryPath(for: mergedPath))
-            change.staleSummaries = [mergedPath]
             change.actionName = "Assign as Host"
             change.title = "\(speakerName) is now the host."
         }
