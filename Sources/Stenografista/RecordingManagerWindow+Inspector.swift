@@ -271,7 +271,8 @@ extension RecordingManagerWindow {
         let models = STTModel.allCases.map { ($0.displayName, Optional($0.rawValue)) }
         presentAgainSheet(
             title: "Transcribe Again",
-            message: "The transcript is replaced. The summary and title are written again.",
+            message: "The transcript is replaced. The summary and title "
+                + (app?.config.summaryEnabled != false && item.autoSummary ? "are written again." : "stay as they are."),
             models: (models, model), languages: (SupportedLanguages.all, language),
             action: "Transcribe"
         ) { [weak self] modelID, language in

@@ -54,7 +54,6 @@ public struct ReversibleChange: Codable, Sendable {
     public var labels: [LabelChange] = []
     public var trashed: [TrashedFile] = []
     public var files: [FileChange] = []
-    public var staleSummaries: [String] = []
 
     public init() { /* empty change; record(registry:_:) fills it */ }
 
@@ -150,9 +149,6 @@ public struct ReversibleChange: Codable, Sendable {
             }
         }
         unrestored += restoreFiles()
-        for mergedPath in staleSummaries {
-            try? FileManager.default.removeItem(atPath: PathUtils.summaryPath(for: mergedPath))
-        }
         return unrestored
     }
 

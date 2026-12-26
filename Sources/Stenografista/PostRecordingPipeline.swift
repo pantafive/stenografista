@@ -1129,11 +1129,13 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         if !fromDrain {
             let fm = FileManager.default
             try? fm.removeItem(atPath: PathUtils.transcriptPath(for: mergedPath))
-            try? fm.removeItem(atPath: PathUtils.summaryPath(for: mergedPath))
-            try? fm.removeItem(atPath: PathUtils.summaryDebugPath(for: mergedPath))
             let metaPath = PathUtils.metaPath(for: mergedPath)
             RecordingMetadataStore.clearSpeakers(at: metaPath)
-            RecordingMetadataStore.clearPipelineTitleIfNotUserEdited(at: metaPath)
+            if globalConfig.summaryEnabled, OutputDirectoryWatcher.allowsAutoSummary(mergedPath) {
+                try? fm.removeItem(atPath: PathUtils.summaryPath(for: mergedPath))
+                try? fm.removeItem(atPath: PathUtils.summaryDebugPath(for: mergedPath))
+                RecordingMetadataStore.clearPipelineTitleIfNotUserEdited(at: metaPath)
+            }
         }
 
         func deferRequest(_ body: String) {

@@ -52,7 +52,6 @@ extension RecordingManagerWindow {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.refreshAfterChange(token.change)
-                self.resummarize(token.change.staleSummaries)
                 if !unrestored.isEmpty { self.reportUnrestored(unrestored, journal: journal) }
             }
         }
@@ -67,16 +66,6 @@ extension RecordingManagerWindow {
         }
         refreshSpeakerBar()
         reloadPersons()
-        if !change.staleSummaries.isEmpty { app?.triggerPipelineScan() }
-    }
-
-    private func resummarize(_ mergedPaths: [String]) {
-        guard let app else { return }
-        for mergedPath in mergedPaths {
-            let settings = RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))?.summary
-                ?? RecordingMetadata.SummarySettings(model: app.config.summaryModel, language: nil, customPrompt: nil)
-            app.resummarizeRecording(mergedPath: mergedPath, srtPath: PathUtils.transcriptPath(for: mergedPath), settings: settings)
-        }
     }
 
     private func reportUnrestored(_ paths: [String], journal: ChangeJournal) {
