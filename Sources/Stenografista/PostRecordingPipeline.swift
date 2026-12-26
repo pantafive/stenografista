@@ -93,6 +93,10 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private var _memoryPollTimer: DispatchSourceTimer?
     var memoryAdmission: (UInt64) -> MemoryPressureGuard.Admission = MemoryPressureGuard.admission(requiredBytes:)
     var makeRetranscriber: (Config, HostVoiceprintManager?) -> Transcriber = PostRecordingPipeline.makeTranscriber(config:hostVoiceprint:)
+    var askTitleModel = RecordingTitle.askAppleModel
+    var isTitleModelAvailable = { RecordingTitle.isAppleModelAvailable }
+    private var titleTasks: [String: Task<Void, Never>] = [:]
+    var makeSummaryEngine: (String) -> SummaryEngine = { MLXSummarizer(modelID: $0) }
     var saveResummarizeQueue: ([PendingResummarize]) -> Void = ResummarizeQueueStore.save
     private static let memoryPollInterval: TimeInterval = 30
 
@@ -103,10 +107,14 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         saveResummarizeQueue(_pendingResummarize)
     }
 
-    private func removePendingResummarize(mergedPath: String) {
-        let before = _pendingResummarize.count
-        _pendingResummarize.removeAll { $0.mergedPath == mergedPath }
-        if _pendingResummarize.count != before { saveResummarizeQueue(_pendingResummarize) }
+    private func removePendingResummarize(_ request: PendingResummarize) {
+        guard let index = _pendingResummarize.firstIndex(where: { $0.id == request.id }) else { return }
+        _pendingResummarize.remove(at: index)
+        saveResummarizeQueue(_pendingResummarize)
+    }
+
+    private func pendingResummarize(_ mergedPath: String) -> PendingResummarize? {
+        _pendingResummarize.first { $0.mergedPath == mergedPath }
     }
 
     private var failedPaths: [String: Date] = [:]
@@ -582,8 +590,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         guard _config?.summaryEnabled != false,
               !_isSummarizing, !_isTranscribing, let next = _pendingResummarize.first else { return }
         let config = _config ?? Config()
-        resummarizeOnQueue(mergedPath: next.mergedPath, srtPath: next.srtPath,
-                           settings: next.settings, globalConfig: config, fromQueue: true)
+        resummarizeOnQueue(next, globalConfig: config, fromQueue: true)
     }
 
     private func handleWatcherTick(watcher: OutputDirectoryWatcher, config: Config) {
@@ -693,11 +700,10 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
     private func executeSummarizationPhase(
         for mergedPath: String,
         transcript: TranscriptionResult? = nil,
-        srtPath: String? = nil,
-        titleOnly: Bool = false,
-        summaryPath: String? = nil
+        srtPath: String? = nil
     ) {
         guard let summarizer, OutputDirectoryWatcher.allowsAutoSummary(mergedPath) else {
+            if let transcript { writeTitleWithoutSummary(transcript, for: mergedPath) }
             _currentMergedPath = nil
             onSessionPipelineComplete?(mergedPath)
             return
@@ -707,30 +713,6 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             log("Deferring summarization for \(mergedPath): call in progress")
             _currentMergedPath = nil
             notifyStatusChange()
-            return
-        }
-
-        if titleOnly {
-            guard let summaryPath else {
-                log("executeSummarizationPhase: titleOnly but no summaryPath for \(mergedPath)")
-                _currentMergedPath = nil
-                return
-            }
-            freeMemoryBeforeSummaryPhase()
-            if deferIfInsufficientMemoryForSummary(mergedPath: mergedPath, label: "title generation") {
-                return
-            }
-            do {
-                let summaryContent = try String(contentsOfFile: summaryPath, encoding: .utf8)
-                _isSummarizing = true
-                _currentMergedPath = mergedPath
-                log("Generating title for \(mergedPath)")
-                summarizer.generateTitleAsync(summaryContent, for: mergedPath)
-                notifyStatusChange()
-            } catch {
-                log("Failed to read summary \(summaryPath): \(error)")
-                _currentMergedPath = nil
-            }
             return
         }
 
@@ -787,6 +769,26 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         notifyStatusChange()
     }
 
+    private func writeTitleWithoutSummary(_ transcript: TranscriptionResult, for mergedPath: String) {
+        titleTasks[mergedPath] = Task.detached(priority: .utility) { [weak self, askTitleModel] in
+            do {
+                guard try await RecordingTitle.write(for: mergedPath, transcript: transcript, ask: askTitleModel) else { return }
+                self?.showWrittenTitle()
+            } catch {
+                self?.log("No title for \(mergedPath): \(error)")
+            }
+        }
+    }
+
+    private func showWrittenTitle() {
+        queue.async { self.onWorkComplete?() }
+    }
+
+    private func discardGeneratedTitle(of mergedPath: String) {
+        titleTasks.removeValue(forKey: mergedPath)?.cancel()
+        RecordingMetadataStore.clearPipelineTitleIfNotUserEdited(at: PathUtils.metaPath(for: mergedPath))
+    }
+
     private func summarizeBreadcrumb(_ mergedPath: String, _ result: TranscriptionResult, model: String) -> String {
         let file = URL(fileURLWithPath: mergedPath).lastPathComponent
         let words = result.segments.reduce(0) { $0 + $1.text.split(separator: " ").count }
@@ -840,9 +842,6 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
         case .summarize(let mergedPath, let srtPath):
             executeSummarizationPhase(for: mergedPath, srtPath: srtPath)
-
-        case .generateTitle(let mergedPath, let summaryPath):
-            executeSummarizationPhase(for: mergedPath, titleOnly: true, summaryPath: summaryPath)
         }
     }
 
@@ -901,7 +900,6 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
     private func tearDownSummarizer() {
         summarizer?.onSummaryComplete = nil
-        summarizer?.onTitleComplete = nil
         summarizer?.cancel()
         _activeSummarizer = nil
         CrashReporter.updateOperation(nil)
@@ -950,7 +948,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         let offered = RecordingMetadata.SummarySettings(
             model: Config.offeredSummaryModel(for: settings.model, fallback: globalConfig.summaryModel),
             language: settings.language, customPrompt: settings.customPrompt)
-        queue.async { self.resummarizeOnQueue(mergedPath: mergedPath, srtPath: srtPath, settings: offered, globalConfig: globalConfig) }
+        let request = PendingResummarize(mergedPath: mergedPath, srtPath: srtPath, settings: offered)
+        queue.async { self.resummarizeOnQueue(request, globalConfig: globalConfig) }
     }
 
     public func retranscribe(mergedPath: String, settings: RecordingMetadata.STTSettings, globalConfig: Config) {
@@ -974,7 +973,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                 self.notifyStatusChange()
                 return
             }
-            self.removePendingResummarize(mergedPath: mergedPath)
+            if let request = self.pendingResummarize(mergedPath) { self.removePendingResummarize(request) }
             self._pendingRetranscribe.removeValue(forKey: mergedPath)
             self.notifyStatusChange()
         }
@@ -982,7 +981,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
 
     public func forgetRecording(mergedPath: String) {
         queue.async {
-            self.removePendingResummarize(mergedPath: mergedPath)
+            if let request = self.pendingResummarize(mergedPath) { self.removePendingResummarize(request) }
             self._pendingRetranscribe.removeValue(forKey: mergedPath)
             self._memoryDeferredPaths.removeValue(forKey: mergedPath)
             self.failedPaths.removeValue(forKey: mergedPath)
@@ -1007,10 +1006,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         RecordingMetadataStore.setPipelineCancelled(false, at: PathUtils.metaPath(for: mergedPath))
     }
 
-    private func resummarizeOnQueue(
-        mergedPath: String, srtPath: String, settings: RecordingMetadata.SummarySettings,
-        globalConfig: Config, fromQueue: Bool = false
-    ) {
+    private func resummarizeOnQueue(_ request: PendingResummarize, globalConfig: Config, fromQueue: Bool = false) {
+        let (mergedPath, srtPath, settings) = (request.mergedPath, request.srtPath, request.settings)
         guard _config?.summaryEnabled != false else {
             log("Re-summarize skipped for \(mergedPath): summaries are turned off")
             onError?("Summaries Are Off", "Turn on Summaries in Settings \u{2192} Recognition to summarize recordings.")
@@ -1018,7 +1015,6 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
         clearCancelled(mergedPath: mergedPath)
         if !fromQueue { clearTerminalState(mergedPath) }
-        let request = PendingResummarize(mergedPath: mergedPath, srtPath: srtPath, settings: settings)
 
         func deferRequest(_ title: String, _ body: String) {
             enqueueResummarize(request)
@@ -1048,18 +1044,19 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             return
         }
         enqueueResummarize(request)
+        discardGeneratedTitle(of: mergedPath)
         do {
             let result = try SRTParser.parse(contentsOf: srtPath)
             guard !result.segments.isEmpty else {
                 log("Resummarize: empty transcript at \(srtPath), skipping")
-                removePendingResummarize(mergedPath: mergedPath)
+                removePendingResummarize(request)
                 return
             }
 
             let storedCustom = settings.customPrompt.flatMap { $0.isEmpty ? nil : $0 }
             let promptTemplate: SummaryPrompt = storedCustom != nil ? .custom : .meetingSummary
-            let mlx = MLXSummarizer(modelID: settings.model)
-            let engine: SummaryEngine = mlx
+            let engine = makeSummaryEngine(settings.model)
+            let mlx = engine as? MLXSummarizer
             let tempSummarizer = Summarizer(
                 engine: engine,
                 promptTemplate: promptTemplate,
@@ -1083,20 +1080,21 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                     self.notifyStatusChangeThrottled()
                 }
             }
-            mlx.onDownloadProgress = { [weak self] progress in
+            mlx?.onDownloadProgress = { [weak self] progress in
                 guard let self else { return }
                 self.queue.async {
                     self._progressStatus = progress
                     self.notifyStatusChangeThrottled()
                 }
             }
-            tempSummarizer.onSummaryComplete = { [weak self] path, completionResult in
+            tempSummarizer.onTitleWritten = { [weak self] in self?.showWrittenTitle() }
+            tempSummarizer.onSummaryComplete = { [weak self] _, completionResult in
                 guard let self else { return }
-                self.queue.async { self.handleResummarizeComplete(path: path, result: completionResult, settings: settings, mlx: mlx) }
+                self.queue.async { self.handleResummarizeComplete(request, result: completionResult, mlx: mlx) }
             }
 
             guard let retryLevel = parkIfCrashLooping(mergedPath, model: settings.model) else {
-                removePendingResummarize(mergedPath: mergedPath)
+                removePendingResummarize(request)
                 _currentMergedPath = nil
                 notifyStatusChange()
                 drainNextPendingResummarize()
@@ -1113,7 +1111,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             notifyStatusChange()
         } catch {
             log("Re-summarize: failed to parse SRT \(srtPath): \(error)")
-            removePendingResummarize(mergedPath: mergedPath)
+            removePendingResummarize(request)
             if !RecordingFiles.isDeleted(mergedPath) { onError?("Re-summarize Failed", "Could not read the transcript for this recording.") }
             drainNextPendingResummarize()
         }
@@ -1129,14 +1127,14 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         if !fromDrain {
             let fm = FileManager.default
             try? fm.removeItem(atPath: PathUtils.transcriptPath(for: mergedPath))
-            let metaPath = PathUtils.metaPath(for: mergedPath)
-            RecordingMetadataStore.clearSpeakers(at: metaPath)
-            if globalConfig.summaryEnabled, OutputDirectoryWatcher.allowsAutoSummary(mergedPath) {
-                try? fm.removeItem(atPath: PathUtils.summaryPath(for: mergedPath))
-                try? fm.removeItem(atPath: PathUtils.summaryDebugPath(for: mergedPath))
-                RecordingMetadataStore.clearPipelineTitleIfNotUserEdited(at: metaPath)
-            }
+            RecordingMetadataStore.clearSpeakers(at: PathUtils.metaPath(for: mergedPath))
         }
+        let summaryFollows = globalConfig.summaryEnabled && OutputDirectoryWatcher.allowsAutoSummary(mergedPath)
+        if summaryFollows, !fromDrain {
+            try? FileManager.default.removeItem(atPath: PathUtils.summaryPath(for: mergedPath))
+            try? FileManager.default.removeItem(atPath: PathUtils.summaryDebugPath(for: mergedPath))
+        }
+        if summaryFollows || isTitleModelAvailable() { discardGeneratedTitle(of: mergedPath) }
 
         func deferRequest(_ body: String) {
             _pendingRetranscribe[mergedPath] = settings
@@ -1205,10 +1203,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
                             globalConfig: config, fromDrain: true)
     }
 
-    private func handleResummarizeComplete(
-        path: String, result: Result<String, Error>,
-        settings: RecordingMetadata.SummarySettings, mlx: MLXSummarizer
-    ) {
+    private func handleResummarizeComplete(_ request: PendingResummarize, result: Result<String, Error>, mlx: MLXSummarizer?) {
+        let path = request.mergedPath
         _isSummarizing = false
         _progressStatus = nil
         _currentMergedPath = nil
@@ -1220,7 +1216,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             clearCancelled(mergedPath: path)
             errorReporter.resolve(.summarizationFailed)
             let metaPath = PathUtils.metaPath(for: path)
-            RecordingMetadataStore.setSummarySettings(settings, at: metaPath)
+            RecordingMetadataStore.setSummarySettings(request.settings, at: metaPath)
             let summaryPath = Summarizer.summaryPath(for: path)
             log("Re-summarize complete: \(summaryPath)")
             let mergedFilename = URL(fileURLWithPath: path).lastPathComponent
@@ -1239,8 +1235,8 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
         }
         let succeeded: Bool = { if case .success = result { return true }; return false }()
         resetSummaryAttempts(path, clearTerminal: succeeded)
-        mlx.unload()
-        removePendingResummarize(mergedPath: path)
+        mlx?.unload()
+        removePendingResummarize(request)
         onWorkComplete?()
         notifyStatusChange()
         drainNextPendingRetranscribe()
@@ -1383,27 +1379,7 @@ public final class PostRecordingPipeline: PostRecordingPipelining, @unchecked Se
             guard let self else { return }
             self.queue.async { self.handleSummaryComplete(mergedPath: mergedPath, result: result) }
         }
-        summarizer?.onTitleComplete = { [weak self] mergedPath, result in
-            guard let self else { return }
-            self.queue.async {
-                self._isSummarizing = false
-                self._progressStatus = nil
-                self._currentMergedPath = nil
-                switch result {
-                case .success:
-                    self.clearCancelled(mergedPath: mergedPath)
-                    self.log("Title generated for \(mergedPath)")
-                case .failure(let error):
-                    self.failedPaths[mergedPath] = Date()
-                    self.log("Title generation failed: \(error)")
-                }
-                self.mlxEngine?.unload()
-                self.onWorkComplete?()
-                self.notifyStatusChange()
-                self.drainNextPendingRetranscribe()
-                self.drainNextPendingResummarize()
-            }
-        }
+        summarizer?.onTitleWritten = { [weak self] in self?.showWrittenTitle() }
     }
 
     private func handleSummaryComplete(mergedPath: String, result: Result<String, Error>) {

@@ -13,16 +13,17 @@ import Testing
         let engine = MockSummaryEngine()
         engine.stubbedSummary = "Title \(UUID().uuidString)"
         let summarizer = Summarizer(engine: engine)
-        let pipeline = PostRecordingPipeline(
-            transcriber: nil, summarizer: summarizer, mlxEngine: nil, errorReporter: MockErrorReporter(),
-            hostVoiceprint: HostVoiceprintManager(storagePath: NSTemporaryDirectory() + UUID().uuidString)
+        let words = String(repeating: "The group agreed on the release date. ", count: 5)
+        let transcript = TranscriptionResult(
+            segments: [TranscriptSegment(speaker: "You", startTime: 0, endTime: 1, text: words, words: [])], speakers: ["You"], duration: 1
         )
-        let text = try await logText(until: "Title generated") { dir in
-            summarizer.generateTitleAsync("The group agreed on the release date.", for: dir + "/2026-12-21_10-00-00_merged.m4a")
+        let text = try await logText(until: "Wrote summary") { dir in
+            let mergedPath = dir + "/2026-12-21_10-00-00_merged.m4a"
+            _ = try await summarizer.summarize(transcript, for: mergedPath)
+            #expect(RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))?.title == engine.stubbedSummary)
         }
-        #expect(text.contains("Title generated"))
+        #expect(text.contains("Wrote summary"))
         #expect(!text.contains(engine.stubbedSummary))
-        withExtendedLifetime(pipeline) { /* wires the log to the summarizer */ }
     }
 
     @Test func bug_nameOfAnImportedFileStaysOutOfTheLog() async throws {

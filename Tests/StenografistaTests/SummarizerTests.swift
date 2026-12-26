@@ -175,9 +175,9 @@ improvements to the notification system were proposed to reduce alert fatigue am
 
     _ = try await summarizer.summarize(result, for: mergedPath)
 
-    #expect(engine.callHistory[0].user.contains("Translate this to French") == true)
-    #expect(engine.callHistory[0].user.contains("quarterly roadmap") == true)
-    #expect(engine.callHistory[0].user.contains("[Host]") == false)
+    #expect(engine.callHistory.last?.user.contains("Translate this to French") == true)
+    #expect(engine.callHistory.last?.user.contains("quarterly roadmap") == true)
+    #expect(engine.callHistory.last?.user.contains("[Host]") == false)
 
     try? FileManager.default.removeItem(atPath: Summarizer.summaryPath(for: mergedPath))
     try? FileManager.default.removeItem(atPath: PathUtils.summaryDebugPath(for: mergedPath))
@@ -253,6 +253,7 @@ improvements to the notification system were proposed to reduce alert fatigue am
 @Test(.timeLimit(.minutes(1))) func summarizerMapReduceForLongTranscript() async throws {
     let engine = MockSummaryEngine()
     engine.callResults = [
+        "Title of the call",
         "Summary of chunk 1",
         "Summary of chunk 2"
     ]

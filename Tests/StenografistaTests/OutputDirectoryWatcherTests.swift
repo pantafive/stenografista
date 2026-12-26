@@ -324,20 +324,6 @@ import Testing
 
 // MARK: - Helpers
 
-@Test func scanOnce_summaryDisabled_noTitleWork() throws {
-    let tmpDir = makeTmpDir()
-    defer { cleanup(tmpDir) }
-
-    let mergedPath = URL(fileURLWithPath: tmpDir).appendingPathComponent("2025-01-15_14-30-00_merged.m4a").path
-    FileManager.default.createFile(atPath: mergedPath, contents: Data())
-    FileManager.default.createFile(atPath: PathUtils.transcriptPath(for: mergedPath), contents: Data())
-    try "A short summary.".write(toFile: PathUtils.summaryPath(for: mergedPath), atomically: true, encoding: .utf8)
-
-    let watcher = OutputDirectoryWatcher(outputDirectory: tmpDir, minFileAge: 0)
-    #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: false) == nil)
-    #expect(watcher.countPendingFiles(transcriptionEnabled: true, summaryEnabled: false) == 0)
-}
-
 private func makeTmpDir() -> String {
     let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("watcher-test-\(UUID().uuidString)").path
     // swiftlint:disable:next force_try
@@ -366,22 +352,16 @@ private func cleanup(_ dir: String) {
     #expect(watcher.countPendingFiles(transcriptionEnabled: true, summaryEnabled: true, readyPaths: ready) == 1)
 }
 
-@Test func scanOnce_titleOnlyForNonEmptySummary() throws {
+@Test func scanOnce_recordingWithASummaryIsFinished() throws {
     let tmpDir = makeTmpDir()
     defer { cleanup(tmpDir) }
 
     let mergedPath = URL(fileURLWithPath: tmpDir).appendingPathComponent("2025-01-15_14-30-00_merged.m4a").path
-    let srtPath = PathUtils.transcriptPath(for: mergedPath)
-    let summaryPath = PathUtils.summaryPath(for: mergedPath)
-    FileManager.default.createFile(atPath: mergedPath, contents: Data())
-    FileManager.default.createFile(atPath: srtPath, contents: Data())
-    FileManager.default.createFile(atPath: summaryPath, contents: Data("\n".utf8))
+    for path in [mergedPath, PathUtils.transcriptPath(for: mergedPath), PathUtils.summaryPath(for: mergedPath)] {
+        try Data("A short summary.".utf8).write(to: URL(fileURLWithPath: path))
+    }
 
     let watcher = OutputDirectoryWatcher(outputDirectory: tmpDir, minFileAge: 0)
     #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: true) == nil)
     #expect(watcher.countPendingFiles(transcriptionEnabled: true, summaryEnabled: true) == 0)
-
-    try "A short summary.".write(toFile: summaryPath, atomically: true, encoding: .utf8)
-    #expect(watcher.scanOnce(transcriptionEnabled: true, summaryEnabled: true)
-        == .generateTitle(mergedPath: mergedPath, summaryPath: summaryPath))
 }

@@ -494,7 +494,7 @@ final class PersonDetailView: NSView {
     }
 
     func setRecordings(_ recordings: [PersonRecording]?) {
-        let key = recordings?.map { "\($0.item.mergedPath)|\($0.seconds)|\($0.item.title ?? "")" }
+        let key = recordings?.map { "\($0.item.mergedPath)|\($0.seconds)|\($0.item.name ?? "")" }
         if let key, key == shownRecordings { return }
         shownRecordings = key
         rows = recordings ?? []
@@ -544,7 +544,7 @@ extension PersonDetailView: NSTableViewDataSource, NSTableViewDelegate {
         let meta = [Self.relativeDate.string(from: item.timestamp), item.isImported ? item.importedFilename : item.sourceAppName]
             .compactMap { $0 }.joined(separator: " \u{00B7} ")
         cell.configure(
-            title: item.title ?? item.importedFilename ?? item.fullDateTimeString, detail: meta,
+            title: item.name ?? item.fullDateTimeString, detail: meta,
             trailing: recording.seconds > 0 ? DetailText.timeText(recording.seconds) + " of speech" : "",
             separator: row < rows.count - 1
         )
