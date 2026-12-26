@@ -125,7 +125,7 @@ Audio is deleted 30 days after the call if the transcript is ready; the texts st
 
 ## Privacy
 
-Recording, transcription, speaker recognition and summaries run on your Mac. There is no account, the app sends no usage statistics, and crash reports stay on your disk.
+Recording, transcription, speaker recognition, summaries and titles run on your Mac. There is no account, the app sends no usage statistics, and crash reports stay on your disk.
 
 The app goes online for two things. It downloads a model from huggingface.co when that model is first needed, and it checks for updates at dl.stenografista.com and GitHub. The checks are counted per day by app version and country, without keeping addresses. You can turn them off in Settings.
 

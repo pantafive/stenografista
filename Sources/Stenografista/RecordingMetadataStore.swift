@@ -78,7 +78,7 @@ public enum RecordingMetadataStore {
         lock.lock()
         defer { lock.unlock() }
         var meta = loadOrCreate(at: path)
-        meta.title = title ?? meta.importInfo?.originalTitle
+        meta.title = title ?? meta.importInfo?.originalTitle ?? meta.generatedTitle
         meta.titleEditedByUser = title != nil
         try? save(meta, to: path)
         return meta
@@ -89,6 +89,7 @@ public enum RecordingMetadataStore {
         defer { lock.unlock() }
         var meta = loadOrCreate(at: path)
         meta.title = meta.importInfo?.originalTitle
+        meta.generatedTitle = nil
         meta.titleEditedByUser = false
         try? save(meta, to: path)
     }
@@ -214,8 +215,9 @@ public enum RecordingMetadataStore {
         lock.lock()
         defer { lock.unlock() }
         var meta = loadOrCreate(at: path)
-        guard !meta.titleEditedByUser, meta.importInfo?.originalTitle == nil else { return }
-        meta.title = nil
+        guard meta.importInfo?.originalTitle == nil else { return }
+        meta.generatedTitle = nil
+        if !meta.titleEditedByUser { meta.title = nil }
         try? save(meta, to: path)
     }
 
@@ -237,6 +239,21 @@ public enum RecordingMetadataStore {
         var meta = loadOrCreate(at: path)
         meta.summaryLanguage = language
         try? save(meta, to: path)
+    }
+
+    static func awaitsGeneratedTitle(at path: String) -> Bool {
+        load(from: path)?.awaitsGeneratedTitle ?? true
+    }
+
+    static func saveGeneratedTitle(_ title: String, to path: String) -> Bool {
+        lock.withLock {
+            var meta = loadOrCreate(at: path)
+            guard !Task.isCancelled, meta.awaitsGeneratedTitle else { return false }
+            meta.generatedTitle = title
+            meta.title = meta.title ?? title
+            try? save(meta, to: path)
+            return true
+        }
     }
 
     @discardableResult

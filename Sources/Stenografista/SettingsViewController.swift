@@ -51,6 +51,7 @@ public final class SettingsViewController: NSObject {
     private var sttLanguagePopup: NSPopUpButton?
     private var preciseWordTimingSwitch: NSSwitch?
     private var summaryEnabledSwitch: NSSwitch?
+    private var summariesDetail: NSTextField?
     private var summaryCustomField: NSTextView?
     private var summaryModelPopup: NSPopUpButton?
     private var sttModelDetail: NSTextField?
@@ -211,6 +212,8 @@ public final class SettingsViewController: NSObject {
         summaryLanguagePopup = summaryLanguage
         let sttModelRow = SettingsForm.row("Model", detail: Self.sttModelNote, control: sttModel)
         let summaryModelRow = SettingsForm.row("Model", detail: "", control: summaryModel)
+        let summariesRow = SettingsForm.row("Summaries", detail: "", control: summaries)
+        summariesDetail = summariesRow.detail
         sttModelDetail = sttModelRow.detail
         summaryModelDetail = summaryModelRow.detail
         return SettingsForm.stack([
@@ -223,7 +226,7 @@ public final class SettingsViewController: NSObject {
             ]),
             SettingsForm.section("Summary"),
             SettingsForm.group([
-                SettingsForm.row("Summaries", control: summaries).view,
+                summariesRow.view,
                 summaryModelRow.view,
                 SettingsForm.row("Language", control: summaryLanguage).view,
                 buildCustomPromptRow()
@@ -698,10 +701,15 @@ public final class SettingsViewController: NSObject {
         let enabled = summaryEnabledSwitch?.state == .on
         app?.setSummaryEnabled(enabled)
         updateSummaryControls(enabled: enabled)
+        if let pane = panes[.recognition] { fitWindow(to: pane) }
         RecordingContentCache.invalidate()
     }
 
     private func updateSummaryControls(enabled: Bool) {
+        summariesDetail?.isHidden = enabled
+        summariesDetail?.stringValue = RecordingTitle.isAppleModelAvailable
+            ? "Recordings still get a short title, written on this Mac by Apple Intelligence."
+            : "Titles need Apple Intelligence. Without it, recordings are named after the people or the app."
         summaryModelPopup?.isEnabled = enabled
         summaryLanguagePopup?.isEnabled = enabled
         summaryCustomField?.isEditable = enabled

@@ -41,6 +41,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var settings: SettingsViewController?
     var settingsWindow: NSWindow?
     var capturesSheets = false
+    var isTitleModelAvailable = { RecordingTitle.isAppleModelAvailable }
     var personInitials: [UUID: String] = [:]
     var personIndex: PersonIndex?
     var personIndexGeneration = UUID()
@@ -226,7 +227,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         callStatus?.titleForPath = { [weak self] path in
             guard let item = self?.allItems.first(where: { $0.mergedPath == path }) else { return nil }
-            return item.title ?? item.importedFilename
+            return item.name
         }
 
         let toolbar = NSToolbar(identifier: "LibraryToolbar")
@@ -315,6 +316,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             self?.reloadPersons()
             RecordingContentCache.invalidate()
             self?.loadContentForSelectedTab()
+            self?.refreshList()
         }
 
         refreshList()
@@ -1026,7 +1028,9 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         scanGeneration = generation
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var items = RecordingItem.scanLibrary(directory, capturing: app.capturing)
+            var items = RecordingItem.scanLibrary(
+                directory, capturing: app.capturing, registry: app.pipeline?.speakerRegistry
+            )
             var bytes: (recordings: Int64, files: Int64) = (0, 0)
             for item in items where item.hasAudio {
                 let url = URL(fileURLWithPath: item.mergedPath)
@@ -1123,7 +1127,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         dateFormatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return items.filter { item in
             if dateFormatter.string(from: item.timestamp).contains(lower) { return true }
-            if let title = item.title, title.lowercased().contains(lower) { return true }
+            if let name = item.name, name.lowercased().contains(lower) { return true }
             if let filename = item.importedFilename, filename.lowercased().contains(lower) { return true }
             if let app = item.sourceAppName, app.lowercased().contains(lower) { return true }
             if item.hasTranscript,
@@ -1603,7 +1607,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         let mergedPath = item.mergedPath
         let pipeline = app?.pipeline
-        let title = item.title ?? item.importedFilename ?? "the recording"
+        let title = item.name ?? "the recording"
         changeReversibly(then: { [weak self] in
             guard let self else { return }
             self.allItems.removeAll { $0.mergedPath == mergedPath }

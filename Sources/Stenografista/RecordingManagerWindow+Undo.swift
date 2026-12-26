@@ -59,11 +59,8 @@ extension RecordingManagerWindow {
 
     private func refreshAfterChange(_ change: ReversibleChange) {
         RecordingContentCache.invalidate()
-        if change.trashed.isEmpty {
-            loadContentForSelectedTab()
-        } else {
-            refreshList()
-        }
+        if change.trashed.isEmpty { loadContentForSelectedTab() }
+        refreshList()
         refreshSpeakerBar()
         reloadPersons()
     }

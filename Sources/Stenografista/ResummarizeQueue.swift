@@ -1,6 +1,9 @@
 import Foundation
 
 public struct PendingResummarize: Codable, Sendable {
+    private enum CodingKeys: String, CodingKey { case mergedPath, srtPath, settings }
+
+    let id = UUID()
     public let mergedPath: String
     public let srtPath: String
     public let settings: RecordingMetadata.SummarySettings
