@@ -62,37 +62,23 @@ public enum AudioCleanup {
     // MARK: - WAV cleanup
 
     @discardableResult
-    public static func deleteWAVs(mergedPath: String) -> Int {
-        let fm = FileManager.default
-        let mergedURL = URL(fileURLWithPath: mergedPath)
-        let dirURL = mergedURL.deletingLastPathComponent()
-        let prefix = PathUtils.timestampPrefix(fromMergedFilename: mergedURL.lastPathComponent)
-
-        let wavs = [
-            dirURL.appendingPathComponent("\(prefix)_mic.wav").path,
-            dirURL.appendingPathComponent("\(prefix)_system.wav").path
-        ]
-
-        var deleted = 0
-        for path in wavs where fm.fileExists(atPath: path) {
-            do {
-                try fm.removeItem(atPath: path)
-                deleted += 1
-            } catch {
-                Log.info("AudioCleanup: failed to delete \(path): \(error.localizedDescription)", tag: "AudioCleanup")
-            }
-        }
-        return deleted
+    public static func deleteWAVs(mergedPath: String) async -> Int {
+        let tracks = ["mic", "system"].map { PathUtils.derivedPath(from: mergedPath, suffix: $0, ext: "wav") }
+        if await AudioMerger.validateM4A(mergedPath) { return remove(tracks).count }
+        return RecordingFiles.unlessLocked(mergedPath) { remove(tracks).count } ?? 0
     }
 
     // MARK: - Single session cleanup
 
     @discardableResult
     public static func deleteAudio(mergedPath: String) -> [String] {
+        RecordingFiles.unlessLocked(mergedPath) { remove(audioPaths(mergedPath: mergedPath)) } ?? []
+    }
+
+    private static func remove(_ paths: [String]) -> [String] {
         let fm = FileManager.default
         var deleted: [String] = []
-        for path in audioPaths(mergedPath: mergedPath) {
-            guard fm.fileExists(atPath: path) else { continue }
+        for path in paths where fm.fileExists(atPath: path) {
             do {
                 try fm.removeItem(atPath: path)
                 deleted.append(path)

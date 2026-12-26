@@ -248,7 +248,8 @@ public final class MCPServer: @unchecked Sendable {
         [
             "name": "list_recordings",
             "description": "List recorded calls, newest first: id, date, title (shown_name while there is none), source app, "
-                + "STT model used, which files exist (transcript/summary/audio).",
+                + "STT model used, which files exist (transcript/summary/audio), "
+                + "whether the user locked it against deletion.",
             "inputSchema": [
                 "type": "object",
                 "properties": [
@@ -672,7 +673,8 @@ public final class MCPServer: @unchecked Sendable {
                 "date": fmt.string(from: item.timestamp),
                 "has_transcript": item.hasTranscript,
                 "has_summary": item.hasSummary,
-                "has_audio": item.hasAudio
+                "has_audio": item.hasAudio,
+                "locked": item.isLocked
             ]
             entry["title"] = meta?.title
             entry["shown_name"] = item.title == nil ? item.name : nil

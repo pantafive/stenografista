@@ -82,8 +82,12 @@ public struct ReversibleChange: Codable, Sendable {
         RecordingFiles.delete(mergedPath) {
             RecordingMetadataStore.clearSummaryAttempts(at: PathUtils.metaPath(for: mergedPath))
             moveToTrash($0)
+            pipeline?.forgetRecording(mergedPath: mergedPath)
         }
-        pipeline?.forgetRecording(mergedPath: mergedPath)
+    }
+
+    mutating func deleteAudio(_ mergedPath: String) {
+        RecordingFiles.unlessLocked(mergedPath) { moveToTrash(AudioCleanup.audioPaths(mergedPath: mergedPath)) }
     }
 
     public static func record(registry: SpeakerRegistering?, _ work: (inout Self) -> Void) -> Self {

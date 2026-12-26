@@ -190,7 +190,7 @@ private func createSession(
     #expect(deletedPaths.contains(m4a))
 }
 
-@Test func deleteWAVsRemovesOnlyWAVFiles() throws {
+@Test func deleteWAVsRemovesOnlyWAVFiles() async throws {
     let dir = try makeTempDir()
     defer { try? FileManager.default.removeItem(atPath: dir) }
 
@@ -202,7 +202,7 @@ private func createSession(
     let srt = joining(dir, "\(prefix)_transcript.srt")
     touch(m4a); touch(mic); touch(system); touch(srt)
 
-    let removed = AudioCleanup.deleteWAVs(mergedPath: m4a)
+    let removed = await AudioCleanup.deleteWAVs(mergedPath: m4a)
 
     #expect(removed == 2)
     #expect(!fm.fileExists(atPath: mic))
@@ -211,7 +211,7 @@ private func createSession(
     #expect(fm.fileExists(atPath: srt))
 }
 
-@Test func deleteWAVsHandlesMissingFiles() throws {
+@Test func deleteWAVsHandlesMissingFiles() async throws {
     let dir = try makeTempDir()
     defer { try? FileManager.default.removeItem(atPath: dir) }
 
@@ -219,7 +219,7 @@ private func createSession(
     let m4a = joining(dir, "\(prefix)_merged.m4a")
     touch(m4a)
 
-    let removed = AudioCleanup.deleteWAVs(mergedPath: m4a)
+    let removed = await AudioCleanup.deleteWAVs(mergedPath: m4a)
     #expect(removed == 0)
 }
 

@@ -28,6 +28,7 @@ public struct RecordingItem: Sendable {
     public var processingTerminal: RecordingMetadata.ProcessingStatus.Terminal?
     public var processingReason: String?
     public var autoSummary = true
+    public var isLocked = false
     public var captureStage: CaptureStage?
 
     var name: String? { title ?? importedFilename ?? placeholderTitle }
@@ -117,6 +118,7 @@ public struct RecordingItem: Sendable {
                 processingReason: nil
             )
             item.captureStage = captureStage
+            item.isLocked = filenameSet.contains("\(prefix)_\(RecordingFiles.lockedSuffix)")
             items.append(item)
         }
 
