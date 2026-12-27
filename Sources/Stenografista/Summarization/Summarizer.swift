@@ -40,7 +40,6 @@ extension SummaryEngine {
 
 public enum SummarizerError: Error, CustomStringConvertible {
     case emptyTranscript
-    case emptySummary
     case engineUnavailable(String)
     case pipelineAborted(reason: String)
 
@@ -48,8 +47,6 @@ public enum SummarizerError: Error, CustomStringConvertible {
         switch self {
         case .emptyTranscript:
             return "Transcript is empty, nothing to summarize"
-        case .emptySummary:
-            return "Summary is empty, nothing to title"
         case .engineUnavailable(let reason):
             return "Summary engine unavailable: \(reason)"
         case .pipelineAborted(let reason):
@@ -72,7 +69,7 @@ public final class Summarizer: @unchecked Sendable {
 
     public var onSummaryComplete: ((String, Result<String, Error>) -> Void)?
 
-    public var onTitleComplete: ((String, Result<String, Error>) -> Void)?
+    public var onTitleWritten: (() -> Void)?
 
     /// Called when summarization progress changes (stage transitions). Thread-safe, called from background.
     public var onProgress: ((PipelineProgress) -> Void)?
@@ -187,93 +184,24 @@ public final class Summarizer: @unchecked Sendable {
         inflightTaskLock.unlock()
     }
 
-    public func generateTitleAsync(_ summaryText: String, for mergedPath: String) {
-        let group = inflightGroup
-        group.enter()
-        let metaPath = PathUtils.metaPath(for: mergedPath)
-        let language = RecordingMetadataStore.load(from: metaPath)?.summaryLanguage
-        let task = Task.detached(priority: .userInitiated) { [weak self] in
-            defer { group.leave() }
-            guard let self else { return }
-            do {
-                let title = try await self.generateTitle(summaryText, language: language)
-                guard !Task.isCancelled else { return }
-                RecordingMetadataStore.savePipelineTitle(title, to: metaPath)
-                self.onTitleComplete?(mergedPath, .success(title))
-            } catch {
-                guard !Task.isCancelled else { return }
-                self.log("Title generation failed for \(mergedPath): \(error)")
-                self.onTitleComplete?(mergedPath, .failure(error))
-            }
-        }
-        inflightTaskLock.lock()
-        inflightTask = task
-        inflightTaskLock.unlock()
-    }
-
-    public func generateTitle(_ summaryText: String, language summaryLanguage: String? = nil) async throws -> String {
-        let source = String(summaryText.prefix(2000)).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !source.isEmpty else { throw SummarizerError.emptySummary }
-
-        let language = Self.languageName(for: summaryLanguage ?? SummaryPipeline.detectLanguage(source))
-        let systemPrompt = "You write short factual titles for recordings. You answer with the title and nothing else."
-        let userPrompt = """
-            Below is a summary of a recorded conversation. Write a title for that recording \
-            in \(language), 3 to 7 words, naming what was actually discussed. Never use a \
-            person's name. Output only the title, on one line, with no quotes and no explanation.
-
-            \(source)
-            """
-        let raw = try await engine.summarize(
-            transcript: source,
-            systemPrompt: systemPrompt,
-            userPrompt: userPrompt,
-            maxTokens: 48,
-            temperature: 0.4,
-            repetitionPenalty: 1.15
-        )
-        return Self.cleanTitle(raw, fallbackSource: source)
-    }
-
     static let titleCharacterLimit = 60
 
-    static func cleanTitle(_ raw: String, fallbackSource: String) -> String {
+    static func cleanTitle(_ raw: String) -> String? {
         var result = raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         result = result.trimmingCharacters(in: .whitespacesAndNewlines)
         if result.hasPrefix("# ") { result = String(result.dropFirst(2)) }
         if result.lowercased().hasPrefix("title:") {
             result = String(result.dropFirst(6))
         }
-        result = result
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'«»“”"))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unquoted = result.trimmingCharacters(in: CharacterSet(charactersIn: "\"'«»“”"))
+        let quotesOnlyAPart = unquoted.contains { "\"«»“”".contains($0) }
+        if !quotesOnlyAPart { result = unquoted.trimmingCharacters(in: .whitespacesAndNewlines) }
 
         let words = result.split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty, words.count <= 12, result.count <= titleCharacterLimit else {
-            return fallbackTitle(from: fallbackSource)
-        }
+        let isSentence = result.last.map(".!?…。！？".contains) ?? false
+        guard !words.isEmpty, !isSentence, words.count <= 12, result.count <= titleCharacterLimit else { return nil }
         return result
-    }
-
-    static func fallbackTitle(from summary: String) -> String {
-        let terminators: Set<Character> = [".", "!", "?", "…", "\n", "。", "！", "？"]
-        let firstSentence = summary.split(whereSeparator: { terminators.contains($0) }).first.map(String.init) ?? summary
-        let opening = firstSentence
-            .split(whereSeparator: \.isWhitespace)
-            .prefix(7)
-            .joined(separator: " ")
-        return capToTitleLength(opening)
-    }
-
-    static func capToTitleLength(_ text: String) -> String {
-        guard text.count > titleCharacterLimit else { return text }
-        let cut = text.prefix(titleCharacterLimit)
-        if let lastSpace = cut.lastIndex(where: \.isWhitespace) {
-            let head = cut[..<lastSpace].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !head.isEmpty { return head }
-        }
-        return String(cut).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     public func cancel() {
@@ -299,6 +227,21 @@ public final class Summarizer: @unchecked Sendable {
         }
 
         log("Starting summarization: \(mergedPath)")
+
+        do {
+            let wroteTitle = try await RecordingTitle.write(
+                for: mergedPath, transcript: result, language: readSummaryLanguage()
+            ) { [engine] instructions, prompt in
+                try await engine.summarize(
+                    transcript: prompt, systemPrompt: instructions, userPrompt: prompt,
+                    maxTokens: 48, temperature: 0.4, repetitionPenalty: 1.15
+                )
+            }
+            if wroteTitle { onTitleWritten?() }
+        } catch {
+            log("No title for \(mergedPath): \(error)")
+        }
+        try Task.checkCancellation()
 
         let debugLogger = PipelineDebugLogger()
         let transcriptWords = transcript.split(separator: " ").count

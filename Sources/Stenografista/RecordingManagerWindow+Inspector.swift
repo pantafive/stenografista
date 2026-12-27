@@ -269,10 +269,16 @@ extension RecordingManagerWindow {
         let model = (stored.runs() ? stored : .parakeet).rawValue
         let language = meta?.stt?.language ?? cachedConfig.sttLanguage
         let models = STTModel.allCases.map { ($0.displayName, Optional($0.rawValue)) }
+        let message = if app?.config.summaryEnabled != false, item.autoSummary {
+            "The transcript is replaced. The summary and title are written again."
+        } else if isTitleModelAvailable() {
+            "The transcript is replaced and the title is written again. The summary stays as it is."
+        } else {
+            "The transcript is replaced. The summary and title stay as they are."
+        }
         presentAgainSheet(
             title: "Transcribe Again",
-            message: "The transcript is replaced. The summary and title "
-                + (app?.config.summaryEnabled != false && item.autoSummary ? "are written again." : "stay as they are."),
+            message: message,
             models: (models, model), languages: (SupportedLanguages.all, language),
             action: "Transcribe"
         ) { [weak self] modelID, language in

@@ -247,7 +247,7 @@ public final class MCPServer: @unchecked Sendable {
     static let toolDefinitions: [[String: Any]] = [
         [
             "name": "list_recordings",
-            "description": "List recorded calls, newest first: id, date, title, source app, "
+            "description": "List recorded calls, newest first: id, date, title (shown_name while there is none), source app, "
                 + "STT model used, which files exist (transcript/summary/audio).",
             "inputSchema": [
                 "type": "object",
@@ -652,7 +652,7 @@ public final class MCPServer: @unchecked Sendable {
     }
 
     private func scan(dir: String, args: [String: Any]) -> [RecordingItem] {
-        var items = RecordingItem.scanDirectory(dir)
+        var items = RecordingItem.scanDirectory(dir, registry: app?.pipeline?.speakerRegistry)
         if let days = (args["days"] as? Double) ?? (args["days"] as? Int).map(Double.init) {
             let cutoff = Date().addingTimeInterval(-days * 86400)
             items = items.filter { $0.timestamp >= cutoff }
@@ -675,6 +675,7 @@ public final class MCPServer: @unchecked Sendable {
                 "has_audio": item.hasAudio
             ]
             entry["title"] = meta?.title
+            entry["shown_name"] = item.title == nil ? item.name : nil
             entry["date_source"] = item.dateSource?.rawValue
             entry["source_app"] = meta?.sourceApp?.displayName
             entry["stt_model"] = meta?.stt?.model
@@ -702,9 +703,8 @@ public final class MCPServer: @unchecked Sendable {
         var matches: [[String: Any]] = []
         for item in scan(dir: dir, args: args) {
             guard matches.count < limit else { break }
-            let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: item.mergedPath))
             let sources: [(String, String?)] = [
-                ("title", meta?.title),
+                ("title", item.name),
                 ("summary", try? String(contentsOfFile: item.summaryPath, encoding: .utf8)),
                 ("transcript", try? String(contentsOfFile: item.transcriptPath, encoding: .utf8))
             ]
@@ -717,7 +717,8 @@ public final class MCPServer: @unchecked Sendable {
                     "matched_in": label,
                     "snippet": String(text[lower..<upper])
                 ]
-                entry["title"] = meta?.title
+                entry["title"] = item.title
+                entry["shown_name"] = item.title == nil ? item.name : nil
                 matches.append(entry)
                 break
             }
@@ -761,7 +762,7 @@ public final class MCPServer: @unchecked Sendable {
         let ids = targets.map { $0.timestampString }.joined(separator: ", ")
         let followUp = app.config.summaryEnabled
             ? "Summaries and titles regenerate after each"
-            : "Summaries are turned off in settings, so no summaries or titles are written"
+            : "Summaries are turned off in settings, so no summaries are written"
         return ("Queued \(targets.count) recording(s) for re-transcription with \(modelRaw): \(ids). "
             + "\(followUp); poll get_status for progress. Note: the queue "
             + "is in-memory — if the app quits before a recording is processed, it will be re-transcribed "

@@ -77,6 +77,9 @@ public struct RecordingMetadata: Sendable {
     public var title: String?
 
     public var generatedTitle: String?
+    var awaitsGeneratedTitle: Bool {
+        generatedTitle == nil && (title == nil || titleEditedByUser) && importInfo?.originalTitle == nil
+    }
 
     public var titleEditedByUser: Bool
 

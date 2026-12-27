@@ -105,7 +105,7 @@ final class RecordingCellView: NSTableCellView {
     }
 
     static func title(for item: RecordingItem) -> String {
-        item.title ?? item.importedFilename ?? "Untitled Recording"
+        item.name ?? "Untitled Recording"
     }
 
     static func subtitle(for item: RecordingItem) -> String {

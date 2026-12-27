@@ -32,6 +32,7 @@ final class MockSummaryEngine: SummaryEngine, @unchecked Sendable {
 
     var stubbedTruncated = false
     var whileRunning: (() -> Void)?
+    var answer: (@Sendable (_ userPrompt: String) async throws -> String)?
 
     var callHistory: [(system: String, user: String, transcript: String)] = []
 
@@ -39,7 +40,6 @@ final class MockSummaryEngine: SummaryEngine, @unchecked Sendable {
         return try await summarize(transcript: transcript, systemPrompt: systemPrompt, userPrompt: userPrompt, maxTokens: 0)
     }
 
-    // swiftlint:disable:next async_without_await - mock conforming to SummaryEngine protocol
     func summarize(transcript: String, systemPrompt: String, userPrompt: String, maxTokens: Int) async throws -> String {
         if maxTokens > 0 { lastMaxTokens = maxTokens }
         summarizeCallCount += 1
@@ -49,6 +49,7 @@ final class MockSummaryEngine: SummaryEngine, @unchecked Sendable {
         lastUserPrompt = userPrompt
         callHistory.append((system: systemPrompt, user: userPrompt, transcript: transcript))
 
+        if let answer { return try await answer(userPrompt) }
         if shouldThrow { throw MockSummaryError.summarizeFailed }
         if let throwIndex = throwOnCallIndex, (summarizeCallCount - 1) == throwIndex {
             throw MockSummaryError.summarizeFailed

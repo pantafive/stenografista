@@ -17,6 +17,7 @@ public struct RecordingItem: Sendable {
     public var duration: TimeInterval?
 
     public var title: String?
+    var placeholderTitle: String?
     public var sourceAppName: String?
     public var sourceAppBundleID: String?
     public var dateSource: RecordingMetadata.DateSource?
@@ -29,6 +30,8 @@ public struct RecordingItem: Sendable {
     public var autoSummary = true
     public var captureStage: CaptureStage?
 
+    var name: String? { title ?? importedFilename ?? placeholderTitle }
+
     // MARK: - Derived paths
 
     public var transcriptPath: String { PathUtils.transcriptPath(for: mergedPath) }
@@ -36,15 +39,17 @@ public struct RecordingItem: Sendable {
 
     // MARK: - Scanning
 
-    public static func scanDirectory(_ directoryPath: String) -> [Self] {
+    public static func scanDirectory(_ directoryPath: String, registry: SpeakerRegistering? = nil) -> [Self] {
         var items = scanDirectoryFast(directoryPath)
-        enrichMetadata(items: &items, directoryPath: directoryPath)
+        enrichMetadata(items: &items, directoryPath: directoryPath, registry: registry)
         return items
     }
 
-    static func scanLibrary(_ directoryPath: String, capturing: [String: CaptureStage]) -> [Self] {
+    static func scanLibrary(
+        _ directoryPath: String, capturing: [String: CaptureStage], registry: SpeakerRegistering? = nil
+    ) -> [Self] {
         var items = scanDirectoryFast(directoryPath, capturing: capturing)
-        enrichMetadata(items: &items, directoryPath: directoryPath)
+        enrichMetadata(items: &items, directoryPath: directoryPath, registry: registry)
         return items
     }
 
@@ -118,7 +123,7 @@ public struct RecordingItem: Sendable {
         return items.sorted { $0.timestamp > $1.timestamp }
     }
 
-    public static func enrichMetadata(items: inout [Self], directoryPath _: String) {
+    public static func enrichMetadata(items: inout [Self], directoryPath _: String, registry: SpeakerRegistering? = nil) {
         for i in items.indices {
             let metaPath = PathUtils.metaPath(for: items[i].mergedPath)
             let metadata = RecordingMetadataStore.load(from: metaPath)
@@ -135,6 +140,11 @@ public struct RecordingItem: Sendable {
                 items[i].processingTerminal = meta.processing?.terminal
                 items[i].processingReason = meta.processing?.lastReason
                 items[i].autoSummary = meta.autoSummary
+            }
+            if items[i].name == nil {
+                items[i].placeholderTitle = RecordingTitle.placeholder(
+                    for: items[i].mergedPath, metadata: metadata, appName: items[i].sourceAppName, registry: registry
+                )
             }
         }
         items.sort { ($0.timestamp, $0.timestampString) > ($1.timestamp, $1.timestampString) }

@@ -4,6 +4,7 @@ import Testing
 
 private let oldSummary = "The team agreed to ship the beta after the review."
 private let newSummary = "Everyone gets the beta on Monday, once the review is done."
+private let newTitle = "Shipping the beta on Monday"
 private let oldTranscript = """
     1
     00:00:00,000 --> 00:00:03,000
@@ -25,11 +26,11 @@ private final class Library {
     private let app: App
     private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("kept-summary-\(UUID().uuidString)")
 
-    init(summaryEnabled: Bool, autoSummary: Bool = true) throws {
+    init(summaryEnabled: Bool, autoSummary: Bool = true, titleModel: Bool = false) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         mergedPath = folder.path + "/2026-12-01_10-00-00_merged.m4a"
         config = Config(outputDirectory: folder.path, summaryEnabled: summaryEnabled)
-        let words = "I think that after the review we should ship the beta to everyone on Monday."
+        let words = String(repeating: "I think that after the review we should ship the beta to everyone on Monday. ", count: 3)
         transcription.stubbedResult = PipelineResult(
             labeledWords: [LabeledWord(word: TranscriptionWord(text: words, startTime: 0, endTime: 5), speaker: "S1")],
             speakers: ["S1"], duration: 5
@@ -43,12 +44,18 @@ private final class Library {
         )
         pipeline.memoryAdmission = { .init(pressure: .normal, availableBytes: .max, requiredBytes: $0) }
         pipeline.makeRetranscriber = { [transcription] _, _ in Transcriber(pipeline: transcription) }
+        pipeline.isTitleModelAvailable = { titleModel }
+        pipeline.askTitleModel = { _, _ in
+            guard titleModel else { throw CancellationError() }
+            return newTitle
+        }
         pipeline.saveResummarizeQueue = { _ in /* no-op */ }
         app = App(
             config: config, micMonitor: MockMicMonitor(), factory: MockRecordingFactory(), pipeline: pipeline,
             errorReporter: MockErrorReporter()
         )
         window = RecordingManagerWindow(app: app)
+        window.isTitleModelAvailable = { titleModel }
         try Data("sound".utf8).write(to: URL(fileURLWithPath: mergedPath))
         try oldTranscript.write(toFile: PathUtils.transcriptPath(for: mergedPath), atomically: true, encoding: .utf8)
         try oldSummary.write(toFile: PathUtils.summaryPath(for: mergedPath), atomically: true, encoding: .utf8)
@@ -120,6 +127,18 @@ struct KeptSummaryTests {
         #expect(library.transcript?.contains("after the review we should ship") == true)
         #expect(library.summary == oldSummary)
         #expect(library.title == "Old title")
+    }
+
+    @Test(arguments: [(false, true), (true, false)])
+    func transcribeAgainKeepsTheSummaryAndWritesANewTitleWhenOnlyATitleFollows(summaryEnabled: Bool, autoSummary: Bool) async throws {
+        let library = try Library(summaryEnabled: summaryEnabled, autoSummary: autoSummary, titleModel: true)
+        #expect(try await library.transcribeAgainMessage()
+            .contains("The transcript is replaced and the title is written again. The summary stays as it is."))
+
+        await library.transcribeAgain()
+        try await library.wait { library.title == newTitle }
+
+        #expect(library.summary == oldSummary)
     }
 
     @Test func transcribeAgainWithSummariesOnDropsTheOldSummaryAndTitleAndWritesANewSummary() async throws {

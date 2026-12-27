@@ -5,7 +5,6 @@ public final class OutputDirectoryWatcher {
         case merge(micPath: String, systemPath: String, outputPath: String)
         case transcribe(mergedPath: String)
         case summarize(mergedPath: String, srtPath: String)
-        case generateTitle(mergedPath: String, summaryPath: String)
     }
 
     private let outputDirectory: String
@@ -77,19 +76,6 @@ public final class OutputDirectoryWatcher {
             }
         }
 
-        if summaryEnabled {
-            for entry in eligible where fm.fileExists(atPath: entry.summaryPath) {
-                let metaPath = PathUtils.metaPath(for: entry.mergedPath)
-                if let meta = RecordingMetadataStore.load(from: metaPath) {
-                    if meta.title != nil { continue }
-                    if meta.titleEditedByUser { continue }
-                    if !meta.autoSummary { continue }
-                }
-                guard hasSummaryText(atPath: entry.summaryPath) else { continue }
-                return .generateTitle(mergedPath: entry.mergedPath, summaryPath: entry.summaryPath)
-            }
-        }
-
         return nil
     }
 
@@ -142,11 +128,6 @@ public final class OutputDirectoryWatcher {
 
     static func allowsAutoSummary(_ mergedPath: String) -> Bool {
         RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))?.autoSummary != false
-    }
-
-    private func hasSummaryText(atPath path: String) -> Bool {
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
-        return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func isFileTooYoung(atPath path: String, now: Date, fm: FileManager) -> Bool {
@@ -202,12 +183,6 @@ public final class OutputDirectoryWatcher {
                 count += 1
             } else if summaryEnabled, fm.fileExists(atPath: srtPath), !fm.fileExists(atPath: summaryPath) {
                 if Self.allowsAutoSummary(mergedPath) { count += 1 }
-            } else if summaryEnabled, fm.fileExists(atPath: summaryPath) {
-                let meta = RecordingMetadataStore.load(from: PathUtils.metaPath(for: mergedPath))
-                if meta?.title == nil, meta?.titleEditedByUser != true, meta?.autoSummary != false,
-                   hasSummaryText(atPath: summaryPath) {
-                    count += 1
-                }
             }
         }
 

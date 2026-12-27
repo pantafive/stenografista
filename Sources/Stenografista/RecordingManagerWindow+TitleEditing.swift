@@ -137,6 +137,7 @@ extension RecordingManagerWindow: NSTextFieldDelegate {
                     self.tableView.reloadData(forRowIndexes: IndexSet(integer: row), columnIndexes: IndexSet(integer: 0))
                 }
                 self.updateRegenerateButtonVisibility()
+                if title == nil { self.refreshList() }
             }
         }
     }
