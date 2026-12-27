@@ -123,6 +123,8 @@ Recordings are in `~/Library/Application Support/Stenografista/Recordings`, four
 
 Audio is deleted 30 days after the call if the transcript is ready; the texts stay. Change this in Settings › General › Delete audio.
 
+To keep a recording, open it and click the lock next to the Share button, or right-click it in the list and choose Lock Recording. The app then keeps its audio, and the recording cannot be deleted until you unlock it. Transcribe Again and Summarize Again still replace its texts. The mark is an empty file `…_locked` next to the others.
+
 ## Privacy
 
 Recording, transcription, speaker recognition, summaries and titles run on your Mac. There is no account, the app sends no usage statistics, and crash reports stay on your disk.

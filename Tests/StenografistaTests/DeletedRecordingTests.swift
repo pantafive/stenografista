@@ -79,7 +79,7 @@ private final class Library: @unchecked Sendable {
     }
 
     func deleteAudio(of mergedPath: String) {
-        deletions.append(ReversibleChange.record(registry: nil) { $0.moveToTrash([mergedPath]) })
+        deletions.append(ReversibleChange.record(registry: nil) { $0.deleteAudio(mergedPath) })
     }
 
     func undo() {
@@ -343,6 +343,19 @@ struct DeletedRecordingTests {
         await library.transcribeAndSummarize(mergedPath)
 
         #expect(library.files == ["meta.yaml", "summary.md", "transcript.srt"].map { "2026-12-01_10-00-00_" + $0 })
+    }
+
+    @Test func aLockedRecordingIsTranscribedAndSummarizedAgainAndStaysLocked() async throws {
+        let library = try Library()
+        defer { library.remove() }
+        let mergedPath = try library.recording()
+        try RecordingFiles.setLocked(true, mergedPath)
+        library.transcription.whileRunning = { library.delete(mergedPath) }
+
+        await library.finish(2) { library.transcribeAgain(mergedPath) }
+
+        #expect(library.files == ["locked", "merged.m4a", "meta.yaml", "summary.md", "transcript.srt"].map { "2026-12-01_10-00-00_" + $0 })
+        #expect(!library.hasPendingWork)
     }
 
     @Test func aTitleSavedAfterTheDeletionCreatesNoFile() throws {

@@ -181,7 +181,7 @@ public final class SettingsViewController: NSObject {
                                  control: sleep).view
             ]),
             SettingsForm.group([
-                SettingsForm.row("Delete audio", detail: "Transcripts and summaries stay.", control: clean).view,
+                SettingsForm.row("Delete audio", detail: "Transcripts, summaries and locked recordings stay.", control: clean).view,
                 audioRow.view
             ]),
             SettingsForm.group([

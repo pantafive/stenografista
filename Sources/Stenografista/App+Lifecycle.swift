@@ -226,9 +226,11 @@ extension App {
         pipeline?.onTranscriptionSucceeded = { [weak self] mergedPath in
             guard let self else { return }
             guard !self._cachedConfig.keepWAVFiles else { return }
-            let deleted = AudioCleanup.deleteWAVs(mergedPath: mergedPath)
-            if deleted > 0 {
-                self.log("Dropped \(deleted) source WAV file(s) after successful transcription")
+            Task {
+                let deleted = await AudioCleanup.deleteWAVs(mergedPath: mergedPath)
+                if deleted > 0 {
+                    self.log("Dropped \(deleted) source WAV file(s) after successful transcription")
+                }
             }
         }
         pipeline?.isCallActive = { [weak self] in

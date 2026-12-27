@@ -19,6 +19,7 @@ final class RecordingCellView: NSTableCellView {
     }
 
     private let titleLabel = NSTextField(labelWithString: "")
+    private let lockIcon = NSImageView.lockIcon()
     private let subtitleLabel = NSTextField(labelWithString: "")
     private let statusLabel = NSTextField(labelWithString: "")
     private let progress = ThinProgressView()
@@ -44,7 +45,9 @@ final class RecordingCellView: NSTableCellView {
         statusLabel.lineBreakMode = .byTruncatingTail
         textField = titleLabel
 
-        let stack = NSStackView(views: [titleLabel, subtitleLabel, statusLabel, progress])
+        let titleRow = NSStackView(views: [titleLabel, lockIcon])
+        titleRow.spacing = 4
+        let stack = NSStackView(views: [titleRow, subtitleLabel, statusLabel, progress])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 2
@@ -55,7 +58,7 @@ final class RecordingCellView: NSTableCellView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+            titleRow.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
             subtitleLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
             statusLabel.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
             progress.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -66,6 +69,7 @@ final class RecordingCellView: NSTableCellView {
     func configure(with item: RecordingItem, state: PipelineState) {
         self.state = state
         titleLabel.stringValue = Self.title(for: item)
+        lockIcon.isHidden = !item.isLocked
         subtitleLabel.stringValue = Self.subtitle(for: item)
         let status = Self.statusText(for: state)
         statusLabel.stringValue = status ?? ""
@@ -75,12 +79,14 @@ final class RecordingCellView: NSTableCellView {
         progress.isAnimating = state.isActive
         toolTip = (state == .failed || state == .noSpeech ? item.processingReason : nil)
             ?? (state == .failed && !item.hasTranscript ? nil : Self.tooltip(for: state))
-        setAccessibilityLabel([titleLabel.stringValue, subtitleLabel.stringValue, status].compactMap { $0 }.joined(separator: ", "))
+        let spoken = [titleLabel.stringValue, item.isLocked ? "Locked" : nil, subtitleLabel.stringValue, status]
+        setAccessibilityLabel(spoken.compactMap { $0 }.joined(separator: ", "))
     }
 
     func configureImporting(_ name: String) {
         state = .transcribing
         titleLabel.stringValue = name
+        lockIcon.isHidden = true
         subtitleLabel.stringValue = "Importing\u{2026}"
         statusLabel.isHidden = true
         progress.isHidden = false
@@ -94,6 +100,7 @@ final class RecordingCellView: NSTableCellView {
         didSet {
             let emphasized = backgroundStyle == .emphasized
             subtitleLabel.textColor = emphasized ? .alternateSelectedControlTextColor : .secondaryLabelColor
+            lockIcon.contentTintColor = emphasized ? .alternateSelectedControlTextColor : Palette.accent
             statusLabel.textColor = emphasized ? .alternateSelectedControlTextColor
                 : state == .failed ? .controlAccentColor : .secondaryLabelColor
         }

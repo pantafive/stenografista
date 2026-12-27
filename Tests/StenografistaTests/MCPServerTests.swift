@@ -77,6 +77,9 @@ private func makeRecordingFixture() throws -> String {
     #expect(!listError)
     #expect(listText.contains("2026-08-01_10-00-00"))
     #expect(listText.contains("\"has_transcript\" : true"))
+    #expect(listText.contains("\"locked\" : false"))
+    try RecordingFiles.setLocked(true, "\(dir)/2026-08-01_10-00-00_merged.m4a")
+    #expect(await callTool(server, name: "list_recordings").0.contains("\"locked\" : true"))
 
     let (transcript, _) = await callTool(server, name: "get_transcript", args: ["id": "2026-08-01_10-00-00"])
     #expect(transcript.contains("планы на релиз"))

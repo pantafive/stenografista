@@ -117,8 +117,7 @@ struct AppControlPresentationTests {
     @Test func detailMetaLine() {
         let call = recording("Sync", minutesAgo: 1, app: "Zoom")
         let date = DateFormatter()
-        date.dateStyle = .full
-        date.timeStyle = .short
+        date.setLocalizedDateFormatFromTemplate("EEEdMMMyyyyjjmm")
         let day = date.string(from: call.timestamp)
         #expect(RecordingManagerWindow.metaLine(for: call, participants: ["Alice", "Bob"])
             == "\(day)  \u{00B7}  14:59  \u{00B7}  Zoom  \u{00B7}  Alice, Bob")

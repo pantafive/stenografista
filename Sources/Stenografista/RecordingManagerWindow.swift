@@ -66,6 +66,9 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     var searchField: NSSearchField!
 
     var headerLabel: NSTextField!
+    let headerLockButton = CircleButton(side: 46, style: .neutral, symbolPointSize: 18, weight: .medium)
+    var headerRoundButtons: [NSButton] = []
+    var titleButtonsAtEdge: NSLayoutConstraint!
     var durationLabel: NSTextField!
 
     var titleSaveWorkItem: DispatchWorkItem?
@@ -379,6 +382,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
         menu.addItem(.separator())
 
+        menu.addItem(NSMenuItem(title: "Lock Recording", action: #selector(lockRecording), keyEquivalent: ""))
         let deleteAudio = NSMenuItem(title: "Delete Audio\u{2026}", action: #selector(contextDeleteAudio), keyEquivalent: "")
         menu.addItem(deleteAudio)
 
@@ -428,6 +432,11 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         }
         menu.items.first { $0.action == #selector(contextDeleteRecording) }?.isEnabled =
             contextMenuItem().map(canDelete) ?? false
+        let lockActions = [#selector(lockRecording), #selector(unlockRecording)]
+        if let lockItem = menu.items.first(where: { $0.action.map(lockActions.contains) ?? false }), let item = contextMenuItem() {
+            (lockItem.title, lockItem.action) = Self.lockAction(for: item)
+            lockItem.isEnabled = canDelete(item)
+        }
         if let retranscribeItem = menu.items.first(where: { $0.action == #selector(contextRetranscribe) }) {
             retranscribeItem.isEnabled = hasItem && (contextMenuItem()?.hasAudio ?? false)
         }
@@ -444,7 +453,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
-    private func contextMenuItem() -> RecordingItem? {
+    func contextMenuItem() -> RecordingItem? {
         item(atRow: tableView.clickedRow)
     }
 
@@ -903,29 +912,26 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         titleApplyButton.controlSize = .small
         titleApplyButton.keyEquivalent = "\r"
         titleApplyButton.isHidden = true
-        titleApplyButton.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(titleApplyButton)
 
         titleResetButton = NSButton(title: "Discard", target: self, action: #selector(resetTitleClicked(_:)))
         titleResetButton.bezelStyle = .recessed
         titleResetButton.controlSize = .small
         titleResetButton.isHidden = true
-        titleResetButton.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(titleResetButton)
 
         titleRegenerateButton = NSButton(title: "Regenerate", target: self, action: #selector(regenerateTitleClicked(_:)))
         titleRegenerateButton.bezelStyle = .recessed
         titleRegenerateButton.controlSize = .small
         titleRegenerateButton.isHidden = true
-        titleRegenerateButton.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(titleRegenerateButton)
 
         processSkipButton = NSButton(title: "", target: self, action: #selector(processSkipClicked(_:)))
         processSkipButton.bezelStyle = .push
         processSkipButton.controlSize = .small
         processSkipButton.isHidden = true
-        processSkipButton.translatesAutoresizingMaskIntoConstraints = false
-        header.addSubview(processSkipButton)
+
+        let titleButtons = NSStackView(views: [titleApplyButton, titleResetButton, titleRegenerateButton, processSkipButton])
+        titleButtons.spacing = 4
+        titleButtons.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(titleButtons)
 
         durationLabel = NSTextField(labelWithString: "")
         durationLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
@@ -946,6 +952,13 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         share.toolTip = "Share"
         share.setAccessibilityLabel("Share")
         header.addSubview(share)
+        headerLockButton.target = self
+        headerLockButton.ignoresMultiClick = true
+        header.addSubview(headerLockButton)
+        headerRoundButtons = [headerLockButton, share]
+        titleButtonsAtEdge = titleButtons.trailingAnchor.constraint(equalTo: share.trailingAnchor)
+        let titleButtonsBesideLock = titleButtons.trailingAnchor.constraint(equalTo: headerLockButton.leadingAnchor, constant: -8)
+        titleButtonsBesideLock.priority = .init(999)
         let titleBlock = NSLayoutGuide()
         header.addLayoutGuide(titleBlock)
 
@@ -954,28 +967,19 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
             titleBlock.bottomAnchor.constraint(equalTo: durationLabel.bottomAnchor),
             headerLabel.topAnchor.constraint(equalTo: header.topAnchor, constant: 12),
             headerLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 34),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleApplyButton.leadingAnchor, constant: -8),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleRegenerateButton.leadingAnchor, constant: -8),
-            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: processSkipButton.leadingAnchor, constant: -8),
+            headerLabel.trailingAnchor.constraint(lessThanOrEqualTo: titleButtons.leadingAnchor, constant: -8),
 
-            titleApplyButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            titleApplyButton.trailingAnchor.constraint(equalTo: titleResetButton.leadingAnchor, constant: -4),
-
-            titleResetButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            titleResetButton.trailingAnchor.constraint(equalTo: share.leadingAnchor, constant: -8),
-
-            titleRegenerateButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            titleRegenerateButton.trailingAnchor.constraint(equalTo: processSkipButton.leadingAnchor, constant: -6),
-
-            processSkipButton.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
-            processSkipButton.trailingAnchor.constraint(equalTo: share.leadingAnchor, constant: -8),
+            titleButtons.centerYAnchor.constraint(equalTo: headerLabel.centerYAnchor),
+            titleButtonsBesideLock,
 
             share.centerYAnchor.constraint(equalTo: titleBlock.centerYAnchor),
             share.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -24),
+            headerLockButton.centerYAnchor.constraint(equalTo: share.centerYAnchor),
+            headerLockButton.trailingAnchor.constraint(equalTo: share.leadingAnchor, constant: -8),
 
             durationLabel.topAnchor.constraint(equalTo: headerLabel.bottomAnchor, constant: 4),
             durationLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 36),
-            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: share.leadingAnchor, constant: -12),
+            durationLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerLockButton.leadingAnchor, constant: -12),
             durationLabel.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -22)
         ])
 
@@ -1184,6 +1188,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     // MARK: - Process / Skip queue toggle
 
     func updateProcessButton() {
+        updateLockButton()
         guard let button = processSkipButton else { return }
         guard !isEditingTitle, let item = selectedItem else {
             button.isHidden = true
@@ -1227,8 +1232,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     static func metaLine(for item: RecordingItem, participants: [String]) -> String {
         let date = DateFormatter()
-        date.dateStyle = .full
-        date.timeStyle = .short
+        date.setLocalizedDateFormatFromTemplate("EEEdMMMyyyyjjmm")
         var parts = [date.string(from: item.timestamp)]
         if let duration = item.durationString { parts.append(duration) }
         if item.isImported {
@@ -1551,17 +1555,20 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
     }
 
     @objc private func deleteAudioOnly() {
-        guard let item = selectedItem, item.hasAudio else { return }
+        guard let item = selectedItem, item.hasAudio, !refusesToDelete(item) else { return }
         let mergedPath = item.mergedPath
 
         audioPlayerView.stop()
         audioPlayerView.isHidden = true
 
-        changeReversibly { change in
-            change.moveToTrash(AudioCleanup.audioPaths(mergedPath: mergedPath))
+        changeReversibly(then: { [weak self] in
+            guard let self, FileManager.default.fileExists(atPath: mergedPath), self.refusesToDelete(item) else { return }
+            self.showPlayer(for: item)
+        }, { change in
+            change.deleteAudio(mergedPath)
             change.actionName = "Delete Audio"
             change.title = "Moved the audio to the Trash."
-        }
+        })
     }
 
     private func updateResummarizeButton(for _: RecordingItem) { /* no-op */ }
@@ -1587,12 +1594,12 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
 
     private func updateRebuildButton(for _: RecordingItem) { /* no-op */ }
 
-    private func canDelete(_ item: RecordingItem) -> Bool {
+    func canDelete(_ item: RecordingItem) -> Bool {
         ![.recording, .merging].contains(pipelineState(for: item))
     }
 
     @objc private func deleteRecording() {
-        guard let item = selectedItem, canDelete(item) else { return }
+        guard let item = selectedItem, canDelete(item), !refusesToDelete(item) else { return }
 
         audioPlayerView.stop()
         audioPlayerView.isHidden = true
@@ -1610,6 +1617,7 @@ public final class RecordingManagerWindow: NSObject, NSWindowDelegate, NSMenuDel
         let title = item.name ?? "the recording"
         changeReversibly(then: { [weak self] in
             guard let self else { return }
+            guard !self.refusesToDelete(item) else { return self.showPlayer(for: item) }
             self.allItems.removeAll { $0.mergedPath == mergedPath }
             self.selectionByTab = self.selectionByTab.filter { $0.value != mergedPath }
             self.applyFilter()

@@ -71,10 +71,14 @@ extension RecordingManagerWindow: NSTextFieldDelegate {
         titleResetButton.isHidden = false
         titleRegenerateButton.isHidden = true
         processSkipButton.isHidden = true
+        headerRoundButtons.forEach { $0.isHidden = true }
+        titleButtonsAtEdge.isActive = true
     }
 
     func exitTitleEditMode() {
         isEditingTitle = false
+        titleButtonsAtEdge.isActive = false
+        headerRoundButtons.forEach { $0.isHidden = false }
         headerClickGesture.isEnabled = true
         headerLabel.isEditable = false
         headerLabel.isBordered = false
