@@ -11,12 +11,8 @@ enum ModelMaintenance {
         return caches.appendingPathComponent("models/mlx-community", isDirectory: true)
     }
 
-    static var legacyGigaAMCacheDir: URL {
-        summaryCacheDir.deletingLastPathComponent().appendingPathComponent("kruatech/gigaam-v3-mlx", isDirectory: true)
-    }
-
-    static func deleteLegacyGigaAMCache(at dir: URL? = nil) {
-        let target = dir ?? legacyGigaAMCacheDir
+    private static func deleteLegacyGigaAMCache(in modelsDir: URL) {
+        let target = modelsDir.appendingPathComponent("kruatech/gigaam-v3-mlx", isDirectory: true)
         let fm = FileManager.default
         guard fm.fileExists(atPath: target.path) else { return }
         do {
@@ -56,11 +52,13 @@ enum ModelMaintenance {
     }
 
     @discardableResult
-    static func deleteOrphanedSummaryModels(in dir: URL? = nil) -> [String] {
+    static func deleteRetiredModels(in dir: URL? = nil) -> [String] {
+        let cacheDir = dir ?? summaryCacheDir
+        deleteLegacyGigaAMCache(in: cacheDir.deletingLastPathComponent())
+
         let keep = currentModelIDs
         guard !keep.isEmpty else { return [] }
 
-        let cacheDir = dir ?? summaryCacheDir
         let fm = FileManager.default
         guard let entries = try? fm.contentsOfDirectory(
             at: cacheDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])

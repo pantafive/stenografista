@@ -23,7 +23,7 @@ func gigaAMTranscribesFixture() async throws {
     let channel = try #require(buffer.floatChannelData?[0])
     let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
 
-    let recognizer = GigaAMMLXSpeechRecognizer(store: gigaAMStore, retireLegacyCache: { /* keep the real cache */ })
+    let recognizer = GigaAMMLXSpeechRecognizer(store: gigaAMStore)
     try await recognizer.loadModels()
     defer { recognizer.unloadModels() }
     let percents = PercentLog()

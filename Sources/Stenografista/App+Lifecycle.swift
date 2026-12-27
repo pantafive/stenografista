@@ -187,7 +187,7 @@ extension App {
             if recovered > 0 {
                 self.log("Startup merge recovery: recovered \(recovered) session(s)")
             }
-            let deletedModels = ModelMaintenance.deleteOrphanedSummaryModels()
+            let deletedModels = ModelMaintenance.deleteRetiredModels()
             if !deletedModels.isEmpty {
                 self.log("Startup housekeeping: deleted \(deletedModels.count) retired summary model(s)")
             }
