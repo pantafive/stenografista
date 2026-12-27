@@ -14,37 +14,46 @@ struct ModelMaintenanceTests {
 
     // MARK: - Retired GigaAM v3 weights
 
-    @Test func legacyGigaAMCacheIsTheV3HubSnapshot() {
-        let path = ModelMaintenance.legacyGigaAMCacheDir.path
-        #expect(path.hasSuffix("/Library/Caches/models/kruatech/gigaam-v3-mlx"))
+    @Test func modelsLieInTheCacheFolderOfTheApp() {
+        #expect(ModelMaintenance.summaryCacheDir.path.hasSuffix("/Library/Caches/models/mlx-community"))
     }
 
-    @Test func deletesLegacyGigaAMCacheAndEmptyOwnerDirectory() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let legacy = root.appendingPathComponent("kruatech/gigaam-v3-mlx")
-        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
-        try Data([1]).write(to: legacy.appendingPathComponent("weights.fp16.safetensors"))
+    @Test(arguments: [true, false])
+    func launchDeletesTheRetiredGigaAMWeightsAndNothingElse(summaryModelPresent: Bool) throws {
+        let fm = FileManager.default
+        let caches = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: caches) }
+        var kept = [
+            "GigaAM/multilingual-v2-rnnt/bc44c55/model.safetensors",
+            "models/kruatech/gigaam-v3-mlx-copy/weights.fp16.safetensors",
+            "models/kruatech/other/model.safetensors",
+            "models/gigaam-v3-mlx/weights.fp16.safetensors",
+            "models/openai/whisper-small/model.safetensors",
+            "kruatech/gigaam-v3-mlx/weights.fp16.safetensors"
+        ]
+        if summaryModelPresent { kept.append("models/mlx-community/gemma-4-e4b-it-4bit/model.safetensors") }
+        for path in kept + ["models/kruatech/gigaam-v3-mlx/weights.fp16.safetensors"] {
+            let file = caches.appendingPathComponent(path)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data([1]).write(to: file)
+        }
 
-        ModelMaintenance.deleteLegacyGigaAMCache(at: legacy)
+        ModelMaintenance.deleteRetiredModels(in: caches.appendingPathComponent("models/mlx-community"))
 
-        #expect(!FileManager.default.fileExists(atPath: legacy.path))
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("kruatech").path))
-        #expect(FileManager.default.fileExists(atPath: root.path))
+        let left = try fm.subpathsOfDirectory(atPath: caches.path).filter { $0.hasSuffix(".safetensors") }
+        #expect(Set(left) == Set(kept))
+        #expect(!fm.fileExists(atPath: caches.appendingPathComponent("models/kruatech/gigaam-v3-mlx").path))
     }
 
-    @Test func keepsOwnerDirectoryWithOtherRepos() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let legacy = root.appendingPathComponent("kruatech/gigaam-v3-mlx")
-        let sibling = root.appendingPathComponent("kruatech/other")
-        try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+    @Test func launchDeletesTheEmptyFolderOfTheRetiredGigaAMAuthor() throws {
+        let fm = FileManager.default
+        let models = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: models) }
+        try fm.createDirectory(at: models.appendingPathComponent("kruatech/gigaam-v3-mlx"), withIntermediateDirectories: true)
 
-        ModelMaintenance.deleteLegacyGigaAMCache(at: legacy)
+        ModelMaintenance.deleteRetiredModels(in: models.appendingPathComponent("mlx-community"))
 
-        #expect(!FileManager.default.fileExists(atPath: legacy.path))
-        #expect(FileManager.default.fileExists(atPath: sibling.path))
+        #expect(try fm.contentsOfDirectory(atPath: models.path).isEmpty)
     }
 
     // MARK: - Queue migration
@@ -128,7 +137,7 @@ struct ModelMaintenanceTests {
             try "weights".write(to: d.appendingPathComponent("model.safetensors"), atomically: true, encoding: .utf8)
         }
 
-        let deleted = ModelMaintenance.deleteOrphanedSummaryModels(in: root)
+        let deleted = ModelMaintenance.deleteRetiredModels(in: root)
 
         #expect(Set(deleted) == Set(retired.map { "mlx-community/" + $0 }))
         for name in current { #expect(fm.fileExists(atPath: root.appendingPathComponent(name).path)) }
@@ -137,6 +146,6 @@ struct ModelMaintenanceTests {
 
     @Test func missingCacheDirIsNoOp() {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("nope-\(UUID().uuidString)")
-        #expect(ModelMaintenance.deleteOrphanedSummaryModels(in: missing).isEmpty)
+        #expect(ModelMaintenance.deleteRetiredModels(in: missing).isEmpty)
     }
 }

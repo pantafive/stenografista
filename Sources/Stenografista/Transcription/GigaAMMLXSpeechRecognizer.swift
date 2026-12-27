@@ -23,7 +23,6 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
     private let gigaAMModel: GigaAMModel
     private let store: ModelStore
     let languageHint: String?
-    private let retireLegacyCache: () -> Void
     private var transcriber: GigaAM.Transcriber?
     private let lock = NSLock()
 
@@ -33,13 +32,11 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
     public init(
         model: GigaAMModel = GigaAMMLXSpeechRecognizer.defaultModel,
         store: ModelStore = .default,
-        language: String? = nil,
-        retireLegacyCache: (() -> Void)? = nil
+        language: String? = nil
     ) {
         self.gigaAMModel = model
         self.store = store
         self.languageHint = Self.languageHint(for: language)
-        self.retireLegacyCache = retireLegacyCache ?? { ModelMaintenance.deleteLegacyGigaAMCache() }
     }
 
     public func loadModels() async throws {
@@ -77,7 +74,6 @@ public final class GigaAMMLXSpeechRecognizer: SpeechRecognizer, @unchecked Senda
         }
         lock.withLock { transcriber = loaded }
         Log.info("GigaAM \(model) loaded from \(store.directory.path)", tag: "GigaAM-MLX")
-        retireLegacyCache()
     }
 
     public func transcribe(_ samples: [Float], sampleRate: Int) async throws -> [TranscriptionWord] {
