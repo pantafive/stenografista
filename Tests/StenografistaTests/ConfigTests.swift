@@ -183,8 +183,17 @@ struct ConfigPersistenceTests {
         defer { clearConfigDefaults() }
 
         UserDefaults.standard.set("gigaam-multilingual-v2", forKey: "sttModel")
-        #expect(ConfigStore.loadSaved(physicalMemory: 8 << 30).sttModel == .gigaam)
+        #expect(ConfigStore.loadSaved(physicalMemory: 16 << 30).sttModel == .gigaam)
         #expect(ConfigStore.sttModelMigrationNotice() == nil)
+    }
+
+    @Test(arguments: STTModel.allCases) func savedChoiceIsReplacedOnlyWhileTheMacCannotRunIt(model: STTModel) {
+        defer { clearConfigDefaults() }
+
+        UserDefaults.standard.set(model.rawValue, forKey: "sttModel")
+        #expect(ConfigStore.loadSaved(physicalMemory: 8 << 30).sttModel == (model == .gigaam ? .parakeet : model))
+        #expect(UserDefaults.standard.string(forKey: "sttModel") == model.rawValue)
+        #expect(ConfigStore.loadSaved(physicalMemory: 16 << 30).sttModel == model)
     }
 
     @Test func migrationNoticeSendsOneSystemNotificationUntilDismissed() {

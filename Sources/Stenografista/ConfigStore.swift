@@ -159,7 +159,7 @@ public enum ConfigStore {
             d.set(model.rawValue, forKey: Key.sttModel)
             d.set(model.rawValue, forKey: Key.sttModelMigrationNotice)
         }
-        return model
+        return model.runs(onPhysicalMemory: physicalMemory) ? model : .parakeet
     }
 
     /// The note about the model that replaced the retired GigaAM v3, kept until the user dismisses it.
