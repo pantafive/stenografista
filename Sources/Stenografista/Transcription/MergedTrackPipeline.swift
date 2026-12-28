@@ -106,7 +106,9 @@ public struct MergedTrackPipeline: TranscriptionPipeline {
 
         let input = DiarizationInput(mixSamples: mixSamples, systemSamples: systemSamples)
         let originalAudioDuration = Double(mixSamples.count) / Double(sttSampleRate)
-        guard TranscriptionUtils.isTranscribable(mixSamples) else {
+        guard try await TranscriptionUtils.isTranscribable(
+            mixSamples, sampleRate: sttSampleRate, quietSpeechDetector: vad
+        ) else {
             Log.info("Mix track silent/too short — no transcription", tag: "MergedPipeline")
             let empty = Attribution(labeledWords: [], speakers: [], wordAttributions: [], isSingleTrack: isSingleTrack,
                                     originalAudioDuration: originalAudioDuration, timestampsAligned: false)

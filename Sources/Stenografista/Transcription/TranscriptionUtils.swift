@@ -13,6 +13,20 @@ public enum TranscriptionUtils {
         AudioAnalysis.hasAudio(samples) && samples.count >= minSamplesForSTT
     }
 
+    static func isTranscribable(
+        _ samples: [Float], sampleRate: Int, quietSpeechDetector vad: VoiceActivityDetector?
+    ) async throws -> Bool {
+        if isTranscribable(samples) { return true }
+        guard let vad, samples.count >= minSamplesForSTT, samples.contains(where: { $0 != 0 }) else { return false }
+        do {
+            return try await vad.filter(samples: samples, sampleRate: sampleRate).speechRanges != nil
+        } catch {
+            try Task.checkCancellation()
+            Log.info("VAD failed on a quiet track — treating it as silent: \(error)", tag: "TranscriptionUtils")
+            return false
+        }
+    }
+
     public static func transcribeWithTimeout(
         recognizer: SpeechRecognizer,
         samples: [Float],

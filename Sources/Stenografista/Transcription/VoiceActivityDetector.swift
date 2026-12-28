@@ -1,7 +1,7 @@
 import FluidAudio
 import Foundation
 
-public final class VoiceActivityDetector: @unchecked Sendable {
+public class VoiceActivityDetector: @unchecked Sendable {
     private var vadManager: VadManager?
     private let lock = NSLock()
 
