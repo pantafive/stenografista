@@ -17,10 +17,11 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
     private var generation = 0
     private var outputRate: Double?
     private var boundDevice: AudioDeviceID?
+    private var openedDirectly = false
     private var boundName: String?
     private var startedAt = Date()
-    private var attachedAt = Date.distantPast
-    private var routeGuard = MicRouteGuard()
+    var attachedAt = Date.distantPast
+    var routeGuard = MicRouteGuard()
     private var restartPending = false
     private var stormLogged = false
     private var configObserver: NSObjectProtocol?
@@ -28,6 +29,7 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
     private var ticker: DispatchSourceTimer?
 
     private struct TapState {
+        var isOpen = false
         var lastBufferAt: Date?
         var gapSince: Date?
         var closedGapMs: Int?
@@ -66,12 +68,15 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
             restartPending = false
             startedAt = Date()
             withTapState { $0 = TapState() }
-            defer { if !isRunning { detach() } }
-            try attach()
             isRunning = true
+            do {
+                try attach()
+                log("Started (sampleRate=\(Int(outputRate ?? 0)), channels=\(config.channels), highPass=80Hz, "
+                    + "device=\(boundName ?? "?"))")
+            } catch {
+                retry(after: error, reason: .engineStopped)
+            }
             observeRoute()
-            log("Started (sampleRate=\(Int(outputRate ?? 0)), channels=\(config.channels), highPass=80Hz, "
-                + "device=\(boundName ?? "?"))")
         }
     }
 
@@ -102,19 +107,20 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
 
     // MARK: - Engine
 
-    private func attach() throws {
+    private func attach(directly: Bool = false) throws {
         do {
-            try attach(to: nil)
+            try attach(to: directly ? defaultInput() : nil)
         } catch {
             guard let device = defaultInput() else { throw error }
-            log("Default input route failed (\(error.localizedDescription)) — opening \(Self.deviceName(device) ?? "?") directly")
             detach()
-            try attach(to: device)
+            try attach(to: directly ? nil : device)
+            log("\(directly ? "Direct opening" : "Default input route") failed (\(error.localizedDescription)) — "
+                + "opened \(boundName ?? "?") \(directly ? "by the default route" : "directly")")
         }
     }
 
     private func attach(to pinnedDevice: AudioDeviceID?) throws {
-        let device = pinnedDevice ?? defaultInput()
+        guard let device = pinnedDevice ?? defaultInput() else { throw MicRecorderError.noInputFormat }
         let engine = makeEngine()
         self.engine = engine
         if let pinnedDevice { try engine.bindInput(to: pinnedDevice) }
@@ -122,8 +128,6 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         guard hwFormat.sampleRate > 0, hwFormat.channelCount > 0 else {
             throw MicRecorderError.noInputFormat
         }
-        log("Hardware mic format: \(hwFormat.sampleRate)Hz, \(hwFormat.channelCount)ch")
-
         guard let tapFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: hwFormat.sampleRate, channels: 1, interleaved: false
         ) else {
@@ -131,14 +135,10 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         }
         let rate = outputRate ?? hwFormat.sampleRate
         let pipeline = try MicTapPipeline(inputFormat: tapFormat, outputRate: rate, channels: config.channels)
-        if pipeline.resamples {
-            log("Resampling \(Int(hwFormat.sampleRate))Hz device into the \(Int(rate))Hz track")
-        }
         let info = AudioSampleInfo(sampleRate: Int(rate), channels: config.channels)
 
         try engine.startCapture(tapFormat) { [weak self] buffer in
-            guard let self else { return }
-            self.bufferArrived(buffer)
+            guard let self, self.bufferArrived(buffer) else { return }
             let data = pipeline.process(buffer)
             guard !data.isEmpty else { return }
             self.delegate?.audioCaptureDidReceiveSamples(data, source: .microphone, info: info)
@@ -147,29 +147,37 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         outputRate = rate
         attachedAt = Date()
         boundDevice = device
-        boundName = device.flatMap(Self.deviceName)
+        boundName = Self.deviceName(device)
+        openedDirectly = pinnedDevice != nil
+        withTapState { $0.isOpen = true }
+        log("Hardware mic format: \(hwFormat.sampleRate)Hz, \(hwFormat.channelCount)ch")
+        if pipeline.resamples {
+            log("Resampling \(Int(hwFormat.sampleRate))Hz device into the \(Int(rate))Hz track")
+        }
     }
 
     private func detach() {
         guard let engine else { return }
+        withTapState { $0.isOpen = false }
         engine.stopCapture()
         self.engine = nil
         control.asyncAfter(deadline: .now() + MicRouteGuard.settleDeadline) { withExtendedLifetime(engine) { /* no-op */ } }
     }
 
     /// Tap thread. Closes an open restart gap with the first buffer of the new engine.
-    private func bufferArrived(_ buffer: AVAudioPCMBuffer) {
+    private func bufferArrived(_ buffer: AVAudioPCMBuffer) -> Bool {
         let now = Date()
         let carried = Double(buffer.frameLength) / buffer.format.sampleRate
-        let finished = withTapState { state -> MicRestart? in
+        let (isOpen, finished) = withTapState { state -> (Bool, MicRestart?) in
+            guard state.isOpen else { return (false, nil) }
             state.lastBufferAt = now
-            guard let since = state.gapSince else { return nil }
+            guard let since = state.gapSince else { return (true, nil) }
             state.gapSince = nil
             state.closedGapMs = MicRouteGuard.gapMs(since: since, firstBufferAt: now, carried: carried)
-            return state.takeCompleted()
+            return (true, state.takeCompleted())
         }
-        guard let finished else { return }
-        control.async { [weak self] in self?.report(finished) }
+        if let finished { control.async { [weak self] in self?.report(finished) } }
+        return isOpen
     }
 
     private func report(_ restart: MicRestart) {
@@ -232,7 +240,7 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         }
     }
 
-    private func tick() {
+    func tick() {
         guard isRunning, !restartPending else { return }
         let now = Date()
         let last = withTapState { $0.lastBufferAt }
@@ -269,8 +277,7 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         case .verify(let delay):
             schedule(after: delay) { [weak self] in
                 guard let self else { return }
-                let last = self.withTapState { $0.lastBufferAt }
-                if MicRouteGuard.isFlowing(lastBufferAt: last, attachedAt: self.attachedAt, now: Date()) {
+                if self.isFlowing {
                     self.restartPending = false
                     self.log("Configuration change right after attach was our own — capture is alive")
                 } else {
@@ -281,8 +288,13 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         }
     }
 
+    private var isFlowing: Bool {
+        engine?.isRunning == true
+            && MicRouteGuard.isFlowing(lastBufferAt: withTapState { $0.lastBufferAt }, attachedAt: attachedAt, now: Date())
+    }
+
     private func performRestart(reason: MicRestart.Reason) {
-        guard isRunning else { return }
+        guard isRunning, isAllowed() else { return }
         let now = Date()
         if let until = routeGuard.deferral(now: now) {
             if !stormLogged {
@@ -290,21 +302,32 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
                 log("\(MicRouteGuard.stormLimit) mic restarts within \(Int(MicRouteGuard.stormWindow))s — "
                     + "next one waits \(Int(until.timeIntervalSince(now).rounded()))s")
             }
-            schedule(after: until.timeIntervalSince(now)) { [weak self] in self?.performRestart(reason: reason) }
+            schedule(after: until.timeIntervalSince(now)) { [weak self] in
+                guard let self else { return }
+                guard self.isFlowing else { return self.performRestart(reason: reason) }
+                self.log("Audio flows again after the wait — no restart needed")
+                self.restartPending = false
+                self.checkDefaultInput()
+            }
             return
         }
         stormLogged = false
 
-        withTapState { state in
-            if state.gapSince == nil { state.gapSince = state.lastBufferAt ?? now }
+        let lastBufferAt = withTapState { state -> Date? in
+            if state.gapSince == nil { state.gapSince = state.lastBufferAt ?? startedAt }
+            return state.lastBufferAt
         }
         let from = boundName
+        let isSilent = engine != nil
+            && MicRouteGuard.isSilent(lastBufferAt: lastBufferAt, attachedAt: attachedAt, now: now)
+        if isSilent {
+            log("\(openedDirectly ? "Direct opening" : "Default input route") delivers no audio — trying the other way")
+        }
         detach()
         do {
-            try attach()
+            try attach(directly: openedDirectly != isSilent)
         } catch {
-            log("Mic restart failed (\(error.localizedDescription)) — retrying in \(Int(MicRouteGuard.retryDelay))s")
-            schedule(after: MicRouteGuard.retryDelay) { [weak self] in self?.performRestart(reason: reason) }
+            retry(after: error, reason: reason)
             return
         }
         restartPending = false
@@ -320,6 +343,16 @@ public final class MicRecorder: MicRecording, @unchecked Sendable {
         if let superseded { onRestart?(superseded) }
         log("Mic capture restarted (\(reason.rawValue)): \(from ?? "?") → \(boundName ?? "?")")
         if let completed { report(completed) }
+    }
+
+    private func retry(after error: Error, reason: MicRestart.Reason) {
+        detach()
+        restartPending = true
+        Log.throttled(
+            "Mic did not open (\(error.localizedDescription)) — retrying every \(Int(MicRouteGuard.retryDelay))s",
+            tag: "MicRecorder", key: "mic-did-not-open"
+        )
+        schedule(after: MicRouteGuard.retryDelay) { [weak self] in self?.performRestart(reason: reason) }
     }
 
     // MARK: - CoreAudio

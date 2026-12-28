@@ -47,6 +47,15 @@ import Testing
     #expect(MicRouteGuard.isStalled(lastBufferAt: now.addingTimeInterval(-6), attachedAt: attached, now: now))
 }
 
+@Test func onlyARouteThatNeverDeliveredCountsAsSilent() {
+    let attached = Date()
+    let now = attached.addingTimeInterval(60)
+    #expect(MicRouteGuard.isSilent(lastBufferAt: nil, attachedAt: attached, now: now))
+    #expect(MicRouteGuard.isSilent(lastBufferAt: attached.addingTimeInterval(-1), attachedAt: attached, now: now))
+    #expect(!MicRouteGuard.isSilent(lastBufferAt: attached.addingTimeInterval(1), attachedAt: attached, now: now))
+    #expect(!MicRouteGuard.isSilent(lastBufferAt: nil, attachedAt: attached, now: attached.addingTimeInterval(3)))
+}
+
 // MARK: - Storm guard
 
 @Test func stormGuardDefersTheFourthRestartUntilTheOldestAgesOut() {

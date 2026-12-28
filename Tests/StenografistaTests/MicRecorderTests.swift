@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import Foundation
 @testable import Stenografista
 import Testing
 
@@ -122,13 +123,269 @@ func recordingStartsAtTheRateOfTheMicrophoneWhenOnlyTheDefaultRouteIsDead(rate: 
     #expect(rig.engine?.openedFor == returned)
 }
 
+@Test func bug_microphoneJoinsTheRecordingWhenItsFirstOpeningFailed() async throws {
+    let rig = MicRig(rate: 48000)
+    rig.failingOpenings = 2
+    var restarts: [MicRestart] = []
+    rig.recorder.onRestart = { restarts.append($0) }
+
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    #expect(rig.engine == nil)
+
+    try await rig.waitForEngine(1)
+    #expect(rig.engine?.device == nil)
+    try rig.engine?.deliverSecond()
+    #expect(rig.sink.frames(at: 48000) == 48000)
+    let gap = try #require(rig.recorder.control.sync { restarts.first?.gapMs })
+    #expect(gap > 1500, "got \(gap) ms")
+}
+
+@Test func microphoneJoinsAfterItsRateChangedInBothOpeningsOfTheStart() async throws {
+    let rig = MicRig(rate: 48000)
+    rig.whileStarting = {
+        rig.rate = 44100
+        rig.whileStarting = { rig.rate = 16000 }
+    }
+
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    #expect(rig.created.count == 2)
+    #expect(rig.engine?.isRunning == false)
+
+    try await rig.waitForEngine(3)
+    try rig.engine?.deliverSecond()
+    #expect(rig.sink.frames(at: 16000) == 16000)
+    #expect(rig.sink.rates == [16000])
+}
+
+@Test func recordingWithoutAnyMicrophoneOpensNothingUntilOneAppears() async throws {
+    let rig = MicRig(rate: 48000)
+    rig.defaultInput = nil
+
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    #expect(rig.created.isEmpty)
+
+    rig.recorder.control.sync { rig.defaultInput = 7002 }
+    try await rig.waitForEngine(1)
+    #expect(rig.engine?.openedFor == 7002)
+}
+
+@Test func recordingStoppedWhileItWaitsForTheMicrophoneOpensNothingMore() async throws {
+    let rig = MicRig(rate: 48000)
+    rig.failingOpenings = 2
+    try rig.recorder.start()
+
+    rig.recorder.stop()
+
+    try await Task.sleep(for: .seconds(MicRouteGuard.retryDelay + 0.5))
+    #expect(rig.recorder.control.sync { rig.created.count } == 2)
+    #expect(rig.engine == nil)
+}
+
+@Test func microphoneIsNotOpenedAgainOnceItsPermissionIsDenied() async throws {
+    let rig = MicRig(rate: 48000)
+    rig.failingOpenings = 2
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+
+    rig.recorder.control.sync { rig.isAllowed = false }
+
+    try await Task.sleep(for: .seconds(MicRouteGuard.retryDelay + 0.5))
+    #expect(rig.recorder.control.sync { rig.created.count } == 2)
+}
+
+@Test func bug_routeThatDeliversNothingGivesWayToTheOther() throws {
+    let rig = MicRig(rate: 48000)
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    #expect(rig.engine?.device == nil)
+
+    rig.letSixSecondsPass()
+    #expect(rig.engine?.device == rig.defaultInput)
+
+    rig.letSixSecondsPass()
+    #expect(rig.created.count == 3)
+    #expect(rig.engine?.device == nil)
+}
+
+@Test func directOpeningThatDeliveredComesFirstAtTheNextChange() async throws {
+    let rig = MicRig(rate: 48000)
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    rig.letSixSecondsPass()
+    try rig.engine?.deliverSecond()
+
+    rig.recorder.control.sync { rig.defaultInput = 7002 }
+    try rig.reconfigure()
+
+    try await rig.waitForEngine(3)
+    #expect(rig.engine?.device == 7002)
+}
+
+@Test func microphoneThatWorksWhenTheWaitEndsIsKept() async throws {
+    let rig = MicRig(rate: 48000)
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    rig.useUpTheRestarts(secondsToWait: 1.5)
+
+    try rig.reconfigure()
+    rig.engine?.isRunning = true
+    for _ in 0..<20 {
+        try await Task.sleep(for: .milliseconds(100))
+        try rig.engine?.deliverSecond()
+    }
+    #expect(rig.recorder.control.sync { rig.created.count } == 1)
+
+    try rig.reconfigure()
+    try await rig.waitForEngine(2)
+}
+
+@Test func microphoneThatJustStoppedIsRestartedWhenTheWaitEnds() async throws {
+    let rig = MicRig(rate: 48000)
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    rig.useUpTheRestarts(secondsToWait: 1.5)
+
+    try rig.reconfigure()
+    for _ in 0..<20 {
+        try await Task.sleep(for: .milliseconds(100))
+        try rig.engine?.deliverSecond()
+    }
+
+    #expect(rig.recorder.control.sync { rig.created.count } == 2)
+}
+
+@Test func newDefaultInputIsFollowedWhenTheWaitEnds() async throws {
+    let rig = MicRig(rate: 48000)
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    rig.useUpTheRestarts(secondsToWait: 1)
+
+    try rig.reconfigure()
+    rig.engine?.isRunning = true
+    rig.recorder.control.sync { rig.defaultInput = 7002 }
+    for _ in 0..<30 {
+        try await Task.sleep(for: .milliseconds(100))
+        try rig.engine?.deliverSecond()
+    }
+
+    #expect(rig.recorder.control.sync { rig.created.count } == 2)
+    #expect(rig.engine?.openedFor == 7002)
+}
+
+@Test func audioFromBeforeTheRateCheckIsIgnored() throws {
+    let rig = MicRig(rate: 48000)
+    rig.whileStarting = {
+        try? rig.running.last?.deliverSecond()
+        rig.rate = 16000
+    }
+
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    try rig.engine?.deliverSecond()
+
+    #expect(rig.sink.rates == [16000])
+}
+
+@Test func logGetsOneLineWhileNoMicrophoneOpens() async throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("mic-log-\(UUID().uuidString).log")
+    defer { try? FileManager.default.removeItem(at: file) }
+    Log.configure(file: file.path)
+    defer { Log.configure(file: nil) }
+    let rig = MicRig(rate: 48000)
+    rig.failingOpenings = 4
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+
+    try await Task.sleep(for: .seconds(MicRouteGuard.retryDelay + 0.5))
+    #expect(rig.recorder.control.sync { rig.failingOpenings } == 0)
+    let marker = UUID().uuidString
+    Log.info(marker, tag: "Test")
+
+    var log = ""
+    for _ in 0..<100 where !log.contains(marker) {
+        try await Task.sleep(for: .milliseconds(10))
+        log = try String(contentsOf: file, encoding: .utf8)
+    }
+    #expect(log.contains(marker))
+    #expect(log.split(separator: "\n").filter { $0.contains("[MicRecorder]") }.count <= 1, "\(log)")
+}
+
+@Test func silentDefaultRouteIsTriedAgainWhenTheDirectOneFails() throws {
+    let rig = MicRig(rate: 48000)
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+
+    rig.failingOpenings = 1
+    rig.letSixSecondsPass()
+
+    #expect(rig.created.count == 3)
+    #expect(rig.engine?.device == nil)
+    #expect(rig.engine?.isRunning == true)
+}
+
+@Test func mutedMicrophoneIsLeftAlone() throws {
+    let rig = MicRig(rate: 48000)
+    try rig.recorder.start()
+    defer { rig.recorder.stop() }
+    try rig.engine?.deliverSecond()
+
+    rig.letSixSecondsPass()
+
+    #expect(rig.created.count == 1)
+}
+
+@Test func microphoneThatJoinsLateStaysAlignedWithTheCall() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("late-mic-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let session = try RecordingSession(config: Config(outputDirectory: directory, keepWAVFiles: true))
+    let started = Date()
+    let rig = MicRig(rate: 48000)
+    rig.recorder.delegate = session
+    rig.failingOpenings = 2
+    try rig.recorder.start()
+
+    try await rig.waitForEngine(1)
+    let joined = Date().timeIntervalSince(started)
+    try rig.engine?.deliverSecond()
+    rig.recorder.stop()
+    session.stopSync()
+
+    let bytes = try Data(contentsOf: URL(fileURLWithPath: session.micPath)).count - WAVWriter.headerSize
+    let seconds = Double(bytes) / Double(2 * Config().channels * 48000)
+    #expect(abs(seconds - joined - 1) < 0.3, "joined at \(joined) s, track of \(seconds) s")
+}
+
+@Test func recordingInWhichTheMicrophoneNeverJoinsKeepsTheCall() async throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("no-mic-\(UUID().uuidString)").path
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let session = try RecordingSession(config: Config(outputDirectory: directory, keepWAVFiles: true))
+    let rig = MicRig(rate: 48000)
+    rig.recorder.delegate = session
+    rig.defaultInput = nil
+    try rig.recorder.start()
+    session.audioCaptureDidReceiveSamples(
+        Data(repeating: 0x11, count: 96000), source: .system, info: AudioSampleInfo(sampleRate: 48000, channels: 1)
+    )
+
+    rig.recorder.stop()
+    session.stopSync()
+
+    let merged = await withCheckedContinuation { done in session.merge { done.resume(returning: $0) } }
+    #expect(await AudioMerger.validateM4A(try #require(merged)))
+}
+
 private final class MicRig: @unchecked Sendable {
     let sink = SampleSink()
-    let recorder = MicRecorder(config: Config(), isAllowed: { true })
+    private(set) lazy var recorder = MicRecorder(config: Config(), isAllowed: { [unowned self] in isAllowed })
+    var isAllowed = true
+    var failingOpenings = 0
     private(set) var running: [FakeEngine] = []
     private(set) var created: [WeakEngine] = []
     var rate: Double
-    var defaultInput: AudioDeviceID = 7001
+    var defaultInput: AudioDeviceID? = 7001
     var defaultRouteIsDead = false
     var whileOpening: (() -> Void)?
     var whileStarting: (() -> Void)?
@@ -156,6 +413,20 @@ private final class MicRig: @unchecked Sendable {
 
     func announceDefaultInput() {
         recorder.control.async { self.recorder.checkDefaultInput() }
+    }
+
+    func useUpTheRestarts(secondsToWait: TimeInterval) {
+        recorder.control.sync {
+            let oldest = Date().addingTimeInterval(secondsToWait - MicRouteGuard.stormWindow)
+            for _ in 0..<MicRouteGuard.stormLimit { recorder.routeGuard.record(oldest) }
+        }
+    }
+
+    func letSixSecondsPass() {
+        recorder.control.sync {
+            recorder.attachedAt -= 6
+            recorder.tick()
+        }
     }
 
     func waitForEngine(_ number: Int) async throws {
@@ -193,7 +464,11 @@ private final class FakeEngine: NSObject, MicEngine {
         openedFor = device
     }
 
-    func startCapture(_ format: AVAudioFormat, _ onBuffer: @escaping (AVAudioPCMBuffer) -> Void) {
+    func startCapture(_ format: AVAudioFormat, _ onBuffer: @escaping (AVAudioPCMBuffer) -> Void) throws {
+        if rig.failingOpenings > 0 {
+            rig.failingOpenings -= 1
+            throw MicRecorderError.noInputFormat
+        }
         if openedFor == 7002 {
             rig.whileOpening?()
             rig.whileOpening = nil
@@ -201,9 +476,10 @@ private final class FakeEngine: NSObject, MicEngine {
         captureFormat = format
         self.onBuffer = onBuffer
         isRunning = true
-        rig.whileStarting?()
-        rig.whileStarting = nil
         rig.started(self)
+        let whileStarting = rig.whileStarting
+        rig.whileStarting = nil
+        whileStarting?()
     }
 
     func stopCapture() {
