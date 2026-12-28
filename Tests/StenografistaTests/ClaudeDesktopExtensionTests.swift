@@ -1,5 +1,6 @@
 import Foundation
 @testable import MCPBridge
+import Network
 import Testing
 
 @testable import Stenografista
@@ -169,4 +170,98 @@ private func makeDirectory() throws -> String {
     #expect(MCPServer.refusal(request("tools/call", client: "claude-desktop"), claudeDesktopBlocked: false) == nil)
     #expect(MCPServer.refusal(request("tools/call", client: nil), claudeDesktopBlocked: true) == nil)
     #expect(MCPServer.refusal(request("tools/list", client: "claude-desktop"), claudeDesktopBlocked: true) == nil)
+}
+
+private final class AppWithClaudeDesktopBlocked: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "claude-desktop-extension-tests.app")
+
+    init() throws {
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    func start() async throws -> URL {
+        listener.newConnectionHandler = { [queue] connection in
+            connection.start(queue: queue)
+            Self.answer(connection, received: Data())
+        }
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { [listener] state in
+                switch state {
+                case .ready, .failed:
+                    listener.stateUpdateHandler = nil
+                    ready.resume()
+                default:
+                    break
+                }
+            }
+            listener.start(queue: queue)
+        }
+        let port = try #require(listener.port?.rawValue)
+        return try #require(URL(string: "http://127.0.0.1:\(port)/mcp"))
+    }
+
+    func stop() { listener.cancel() }
+
+    private static func answer(_ connection: NWConnection, received: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, isComplete, error in
+            let received = received + (data ?? Data())
+            guard let request = MCPServer.parseHTTPRequest(received) else {
+                if isComplete || error != nil { connection.cancel() } else { answer(connection, received: received) }
+                return
+            }
+            let body = MCPServer.refusal(request, claudeDesktopBlocked: true)
+                ?? Data(#"{"jsonrpc":"2.0","id":2,"result":{"content":[]}}"#.utf8)
+            let head = "HTTP/1.1 200 OK\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+            connection.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in connection.cancel() })
+        }
+    }
+}
+
+private func isRefusedWhileClaudeDesktopIsBlocked(clientInfo: String, launchPaths: [String]) async throws -> Bool {
+    let directory = try makeDirectory()
+    defer { try? FileManager.default.removeItem(atPath: directory) }
+    let tokenPath = directory + "/mcp_token"
+    try "secret".write(toFile: tokenPath, atomically: true, encoding: .utf8)
+    let app = try AppWithClaudeDesktopBlocked()
+    defer { app.stop() }
+    let lines = Lines()
+    let bridge = MCPBridge(endpoint: try await app.start(), tokenPath: tokenPath, offlineTools: [],
+                           launchPaths: launchPaths) { lines.append($0) }
+
+    await run(bridge, #"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{\#(clientInfo)}}"#)
+    await run(bridge, #"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_status"}}"#)
+
+    try #require(lines.all.count == 2)
+    let result = try #require(lines.all[1]["result"] as? [String: Any])
+    let text = (result["content"] as? [[String: Any]])?.first?["text"] as? String
+    try #require(text == nil || text == MCPServer.claudeDesktopBlockedMessage)
+    return text != nil
+}
+
+private let appHelper = "/Applications/Stenografista.app/Contents/Helpers/stenografista-mcp"
+private let extensionHelper = "/Users/alice/Library/Application Support/Claude/Claude Extensions/"
+    + "local.mcpb.pantafive.stenografista/server/stenografista-mcp"
+
+@Test(arguments: ["cursor-vscode", "claude-code", "codex-mcp-client"])
+func blockingClaudeDesktopLeavesOtherClientsOfTheBridgeAlone(name: String) async throws {
+    #expect(try await !isRefusedWhileClaudeDesktopIsBlocked(clientInfo: #""clientInfo":{"name":"\#(name)"}"#,
+                                                            launchPaths: [appHelper]))
+}
+
+@Test(arguments: ["claude-ai", "claude-desktop-3p", "local-agent-mode-Stenografista"])
+func blockHoldsForEveryNameOfClaudeDesktop(name: String) async throws {
+    #expect(try await isRefusedWhileClaudeDesktopIsBlocked(clientInfo: #""clientInfo":{"name":"\#(name)"}"#,
+                                                           launchPaths: [appHelper]))
+}
+
+@Test func blockHoldsForTheExtensionUnderAnyName() async throws {
+    #expect(try await isRefusedWhileClaudeDesktopIsBlocked(clientInfo: #""clientInfo":{"name":"claude-code"}"#,
+                                                           launchPaths: [appHelper, extensionHelper]))
+}
+
+@Test func blockHoldsForAClientWithoutAName() async throws {
+    #expect(try await isRefusedWhileClaudeDesktopIsBlocked(clientInfo: "", launchPaths: [appHelper]))
 }

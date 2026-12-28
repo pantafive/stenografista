@@ -52,7 +52,8 @@ let toolsFile = [
 
 let stdoutQueue = DispatchQueue(label: "stenografista-mcp.stdout")
 let pending = DispatchGroup()
-let bridge = MCPBridge(offlineTools: toolsFile.map(MCPBridge.loadTools(from:)) ?? [], client: "claude-desktop") { data in
+let launchPaths = [selfURL.path, ProcessInfo.processInfo.environment[handoffKey]].compactMap { $0 }
+let bridge = MCPBridge(offlineTools: toolsFile.map(MCPBridge.loadTools(from:)) ?? [], launchPaths: launchPaths) { data in
     stdoutQueue.sync { FileHandle.standardOutput.write(data) }
 }
 

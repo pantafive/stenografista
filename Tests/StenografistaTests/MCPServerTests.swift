@@ -292,6 +292,60 @@ private func structuredTool(
     #expect(meta?.title == "Agent Title")
 }
 
+@Test(arguments: [("set_transcript", "transcript.srt"), ("set_summary", "summary.md")])
+func mcpReplyNamesAKeptVersionOnlyWhenThereWasOne(tool: String, file: String) async throws {
+    let dir = try makeRecordingFixture()
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    let (server, app) = makeServer(dir: dir)
+    defer { _ = app }
+    let id = "2026-08-01_10-00-00"
+    let path = "\(dir)/\(id)_\(file)"
+    try FileManager.default.removeItem(atPath: path)
+    let args = ["id": id, "content": "1\n00:00:00,000 --> 00:00:02,000\nYou: text\n"]
+
+    let (firstReply, firstError) = await callTool(server, name: tool, args: args)
+    #expect(!firstError)
+    #expect(!firstReply.contains("Previous version kept"))
+    #expect(!FileManager.default.fileExists(atPath: path + ".bak"))
+
+    let (secondReply, secondError) = await callTool(server, name: tool, args: args)
+    #expect(!secondError)
+    #expect(secondReply.contains("Previous version kept as .bak."))
+    #expect(FileManager.default.fileExists(atPath: path + ".bak"))
+}
+
+@Test(arguments: [("set_transcript", "transcript.srt"), ("set_summary", "summary.md")], ["copy is locked", "text is unreadable"])
+func mcpReplacesNothingWhenThePreviousVersionCannotBeKept(target: (tool: String, file: String), fault: String) async throws {
+    let dir = try makeRecordingFixture()
+    let (server, app) = makeServer(dir: dir)
+    defer { _ = app }
+    let id = "2026-08-01_10-00-00"
+    let path = "\(dir)/\(id)_\(target.file)"
+    let current = try String(contentsOfFile: path, encoding: .utf8)
+    try "older version".write(toFile: path + ".bak", atomically: true, encoding: .utf8)
+    let faulty = fault == "copy is locked" ? path + ".bak" : path
+    let broken: [FileAttributeKey: Any] = fault == "copy is locked" ? [.immutable: true] : [.posixPermissions: 0]
+    let repaired: [FileAttributeKey: Any] = fault == "copy is locked" ? [.immutable: false] : [.posixPermissions: 0o644]
+    try FileManager.default.setAttributes(broken, ofItemAtPath: faulty)
+    defer {
+        try? FileManager.default.setAttributes(repaired, ofItemAtPath: faulty)
+        try? FileManager.default.removeItem(atPath: dir)
+    }
+
+    let (reply, isError) = await callTool(server, name: target.tool, args: [
+        "id": id, "content": "1\n00:00:00,000 --> 00:00:02,000\nYou: text\n", "model": "new-author"
+    ])
+    try? FileManager.default.setAttributes(repaired, ofItemAtPath: faulty)
+
+    #expect(isError)
+    #expect(reply.contains("nothing was replaced"))
+    #expect(try String(contentsOfFile: path, encoding: .utf8) == current)
+    #expect(try String(contentsOfFile: path + ".bak", encoding: .utf8) == "older version")
+    let metadata = RecordingMetadataStore.load(from: "\(dir)/\(id)_meta.yaml")
+    #expect(metadata?.stt?.model != "new-author")
+    #expect(metadata?.summary?.model != "new-author")
+}
+
 @Test func mcpSetSummaryWritesNothingWhenTheRecordingIsDeletedMeanwhile() async throws {
     let dir = try makeRecordingFixture()
     defer { try? FileManager.default.removeItem(atPath: dir) }

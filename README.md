@@ -106,7 +106,7 @@ Claude Code, Claude Desktop, Codex and Cursor can search and read your recording
 
 > Find yesterday's call about the new logo. Our product is called Stenografista, not Stenographer: fix that in the transcript, then write the summary again.
 
-The app keeps the previous version next to the corrected one.
+The app keeps the previous version of a corrected transcript or summary next to it. Transcribing a recording again keeps no copy of the old transcript and speakers, nor of the old summary when a new one follows.
 
 Agents have no access until you turn it on in Settings › AI Agents. The connection works only on your Mac and needs a token created for your copy of the app. If the agent runs in the cloud, the text it reads goes to its provider. Other agents can connect as well: Settings has the address and the token of the local MCP server to copy.
 

@@ -31,6 +31,7 @@ public final class MCPBridge: @unchecked Sendable {
 
     public static let defaultEndpoint = URL(string: "http://127.0.0.1:45123/mcp") ?? URL(fileURLWithPath: "/")
     public static let clientHeader = "X-Stenografista-Client"
+    public static let claudeDesktopClient = "claude-desktop"
     public static var defaultTokenPath: String {
         NSHomeDirectory() + "/Library/Application Support/Stenografista/mcp_token"
     }
@@ -38,7 +39,8 @@ public final class MCPBridge: @unchecked Sendable {
     private let endpoint: URL
     private let tokenPath: String
     private let offlineTools: [Any]
-    private let client: String?
+    private let startedByClaudeDesktopExtension: Bool
+    private var clientName: String?
     private let session: URLSession
     private let output: @Sendable (Data) -> Void
 
@@ -46,14 +48,14 @@ public final class MCPBridge: @unchecked Sendable {
         endpoint: URL = MCPBridge.defaultEndpoint,
         tokenPath: String = MCPBridge.defaultTokenPath,
         offlineTools: [Any],
-        client: String? = nil,
+        launchPaths: [String] = [],
         requestTimeout: TimeInterval = 1800,
         output: @escaping @Sendable (Data) -> Void
     ) {
         self.endpoint = endpoint
         self.tokenPath = tokenPath
         self.offlineTools = offlineTools
-        self.client = client
+        startedByClaudeDesktopExtension = launchPaths.contains { $0.contains("/Claude Extensions/") }
         self.output = output
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
@@ -76,6 +78,9 @@ public final class MCPBridge: @unchecked Sendable {
             return
         }
         let request = Request(message)
+        if request.method == "initialize" {
+            clientName = (request.params["clientInfo"] as? [String: Any])?["name"] as? String
+        }
         forward(line) { outcome in
             switch outcome {
             case .response(let data):
@@ -87,6 +92,11 @@ public final class MCPBridge: @unchecked Sendable {
             }
             completion()
         }
+    }
+
+    private var isClaudeDesktop: Bool {
+        guard !startedByClaudeDesktopExtension, let clientName else { return true }
+        return ["claude-ai", "claude-desktop-3p"].contains(clientName) || clientName.hasPrefix("local-agent-mode-")
     }
 
     struct Request: @unchecked Sendable {
@@ -140,7 +150,7 @@ public final class MCPBridge: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        if let client { request.setValue(client, forHTTPHeaderField: Self.clientHeader) }
+        if isClaudeDesktop { request.setValue(Self.claudeDesktopClient, forHTTPHeaderField: Self.clientHeader) }
         session.dataTask(with: request) { data, response, error in
             completion(Self.outcome(data: data, response: response, error: error))
         }.resume()

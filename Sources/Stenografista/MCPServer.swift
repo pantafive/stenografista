@@ -336,8 +336,10 @@ public final class MCPServer: @unchecked Sendable {
         ],
         [
             "name": "retranscribe",
-            "description": "Re-transcribe recordings with a given STT model; summary and title regenerate "
-                + "automatically. Target specific ids OR the newest N via last. Runs in background, one at "
+            "description": "Re-transcribe recordings with a given STT model. Replaces the current transcript and speaker "
+                + "assignments, and the summary when a new one follows, and keeps no copy; "
+                + "summary and title regenerate automatically. "
+                + "Target specific ids OR the newest N via last. Runs in background, one at "
                 + "a time — poll get_status for progress.",
             "inputSchema": [
                 "type": "object",
@@ -803,18 +805,20 @@ public final class MCPServer: @unchecked Sendable {
                 + "`HH:MM:SS,mmm --> HH:MM:SS,mmm`, at least one present", true)
         }
 
+        var keptNote = ""
         do {
             try RecordingFiles.write(to: targetPath) {
                 if FileManager.default.fileExists(atPath: targetPath) {
-                    try? FileManager.default.removeItem(atPath: targetPath + ".bak")
-                    try? FileManager.default.copyItem(atPath: targetPath, toPath: targetPath + ".bak")
+                    try Data(contentsOf: URL(fileURLWithPath: targetPath))
+                        .write(to: URL(fileURLWithPath: targetPath + ".bak"), options: .atomic)
+                    keptNote = " Previous version kept as .bak."
                 }
                 try content.write(toFile: targetPath, atomically: true, encoding: .utf8)
             }
         } catch is CancellationError {
             return ("Unknown recording id: \(id)", true)
         } catch {
-            return ("Failed to write file: \(error.localizedDescription)", true)
+            return ("Failed to write file, nothing was replaced: \(error.localizedDescription)", true)
         }
 
         let model = args["model"] as? String ?? "external-agent"
@@ -847,7 +851,7 @@ public final class MCPServer: @unchecked Sendable {
             staleNote = " The existing summary was built from the old transcript and is now stale — "
                 + "write a corrected one with set_summary."
         }
-        return ("\(what) for \(id) replaced (author: \(model)). Previous version kept as .bak.\(titleNote)\(staleNote)", false)
+        return ("\(what) for \(id) replaced (author: \(model)).\(keptNote)\(titleNote)\(staleNote)", false)
     }
 
     private func listPersons(app: App) -> (String, Bool) {
