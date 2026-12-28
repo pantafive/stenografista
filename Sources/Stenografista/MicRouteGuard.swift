@@ -59,6 +59,10 @@ struct MicRouteGuard {
         return now.timeIntervalSince(latest) >= stallAfter
     }
 
+    static func isSilent(lastBufferAt: Date?, attachedAt: Date, now: Date) -> Bool {
+        (lastBufferAt ?? .distantPast) <= attachedAt && now.timeIntervalSince(attachedAt) >= stallAfter
+    }
+
     func deferral(now: Date) -> Date? {
         let recent = restarts.filter { now.timeIntervalSince($0) < Self.stormWindow }
         guard recent.count >= Self.stormLimit, let oldest = recent.min() else { return nil }
