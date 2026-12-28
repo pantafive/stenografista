@@ -102,8 +102,12 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
                 "RMS=\(String(format: "%.6f", systemStats.rms)), peak=\(String(format: "%.6f", systemStats.peak))", tag: "SeparatePipeline")
         }
 
-        let micHasAudio = TranscriptionUtils.isTranscribable(micSamples)
-        let systemHasAudio = isSingleTrack ? false : TranscriptionUtils.isTranscribable(systemSamples)
+        let micHasAudio = try await TranscriptionUtils.isTranscribable(
+            micSamples, sampleRate: sttSampleRate, quietSpeechDetector: vad
+        )
+        let systemHasAudio = try await TranscriptionUtils.isTranscribable(
+            systemSamples, sampleRate: sttSampleRate, quietSpeechDetector: vad
+        )
 
         let micStatus = micHasAudio ? "audio" : "silent/skipped"
         let sysStatus = isSingleTrack ? "N/A" : (systemHasAudio ? "audio" : "silent/skipped")
@@ -249,7 +253,8 @@ public struct SeparateTracksPipeline: TranscriptionPipeline {
         let micWords = micEcho.micWords
 
         let (filteredSystemWords, filteredSystemLabels) = TranscriptionUtils.filterEchoOverlap(
-            micWords: micWords, systemWords: systemResult, systemSpeakerLabels: systemSpeakerLabels
+            micWords: TranscriptionUtils.isTranscribable(micSamples) ? micWords : [],
+            systemWords: systemResult, systemSpeakerLabels: systemSpeakerLabels
         )
 
         let labeledWords = TranscriptionUtils.labelWords(
